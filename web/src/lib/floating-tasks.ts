@@ -69,7 +69,12 @@ export function closeFloatingUnpinned(projectId: string): boolean {
   return true
 }
 
-/** Cuántas tareas abiertas tiene el proyecto (para el atajo, que avisa si no hay). */
+/** Cuántas cosas pendientes tiene el proyecto en el chip (las mismas que cuenta FloatingTasks): tareas abiertas, logins por hacer y datos por cargar. */
 export function openTaskCount(projectId: string): number {
-  return Object.values(useStore.getState().tasks).filter((t) => t.projectId === projectId && t.status === "open").length
+  const { tasks, loginRequests, secretRequests } = useStore.getState()
+  return (
+    Object.values(tasks).filter((t) => t.projectId === projectId && t.status === "open").length +
+    Object.values(loginRequests).filter((r) => r.projectId === projectId && r.status === "pending").length +
+    Object.values(secretRequests).filter((r) => r.projectId === projectId && (r.status === "pending" || r.status === "failed")).length
+  )
 }
