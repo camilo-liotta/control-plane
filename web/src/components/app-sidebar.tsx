@@ -1,4 +1,4 @@
-import { Bell, BellOff, BellRing, Blocks, ChevronRight, ChevronsDownUp, ChevronsUpDown, Inbox, Monitor, Moon, MoreHorizontal, Plus, Search, Settings2, Sun, Undo2, UserRoundX } from "lucide-react"
+import { Bell, BellOff, BellRing, Blocks, ChevronRight, ChevronsDownUp, ChevronsUpDown, Inbox, Monitor, Moon, MoreHorizontal, Plus, Search, Settings2, Sun, SquareArrowOutUpRight, Undo2, UserRoundX } from "lucide-react"
 import { useEffect, useMemo } from "react"
 import { toast } from "sonner"
 import { Link, useLocation } from "wouter"
@@ -44,6 +44,7 @@ import { openDrafts, projectSessions, useProjects, useStore } from "@/lib/store"
 import { afkOf, afkSummary } from "@/lib/afk"
 import { useNav } from "@/lib/nav"
 import { useCan } from "@/lib/access"
+import { useOpenInEditor } from "@/lib/editor"
 import { useUi } from "@/lib/ui"
 import { Shortcut } from "@/components/ui/kbd"
 import { sessionNeedsYou, toneSoft } from "@/lib/status"
@@ -99,6 +100,7 @@ function SessionLink({ session, active }: { session: Session; active: boolean })
 function ProjectMenu({ project }: { project: Project }) {
   const [location, navigate] = useLocation()
   const manage = useCan("manage")
+  const editor = useOpenInEditor(project.id)
   const respond = useCan("respond")
   const control = useCan("control")
   const sessions = useStore((s) => s.sessions)
@@ -185,6 +187,10 @@ function ProjectMenu({ project }: { project: Project }) {
                 <DropdownMenuItem onClick={() => navigate(`${base}/tools`)}>
                   <Blocks />
                   Herramientas del proyecto
+                </DropdownMenuItem>
+                <DropdownMenuItem onClick={() => void editor.open()}>
+                  <SquareArrowOutUpRight />
+                  {editor.label}
                 </DropdownMenuItem>
                 <DropdownMenuItem onClick={() => setUi({ settingsFor: project.id })}>
                   <Settings2 />

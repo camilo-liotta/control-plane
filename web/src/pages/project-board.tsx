@@ -1,4 +1,4 @@
-import { Blocks, Hourglass, ChevronRight, EllipsisVertical, History, Play, Plus, Send, Settings2, Square, Trash2, Users } from "lucide-react"
+import { Blocks, Hourglass, ChevronRight, EllipsisVertical, History, Play, Plus, Send, Settings2, Square, SquareArrowOutUpRight, Trash2, Users } from "lucide-react"
 import { useEffect, useMemo, useState } from "react"
 import { toast } from "sonner"
 import { Link, useLocation, useSearch } from "wouter"
@@ -34,6 +34,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useCan } from "@/lib/access"
+import { useOpenInEditor } from "@/lib/editor"
 import { afkOf } from "@/lib/afk"
 import { api } from "@/lib/api"
 import { basename, tokens, totals, usd } from "@/lib/format"
@@ -123,6 +124,7 @@ export function ProjectBoard({ projectId }: { projectId: string }) {
   const manage = useCan("manage")
   const respond = useCan("respond")
   const control = useCan("control")
+  const editor = useOpenInEditor(projectId)
   const [sendingAll, setSendingAll] = useState(false)
   const [stopping, setStopping] = useState(false)
   const [allPast, setAllPast] = useState(false)
@@ -242,6 +244,16 @@ export function ProjectBoard({ projectId }: { projectId: string }) {
                 Nueva sesión
               </Button>
             )}
+            {editor.can && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button size="icon-sm" variant="ghost" className="hidden sm:inline-flex" onClick={() => void editor.open()} aria-label={editor.label}>
+                    <SquareArrowOutUpRight />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{editor.label}</TooltipContent>
+              </Tooltip>
+            )}
             {(manage || (afkOf(project) ? respond : control)) && (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -262,6 +274,10 @@ export function ProjectBoard({ projectId }: { projectId: string }) {
                     <DropdownMenuItem disabled={action.busy("all")} onClick={() => setStopping(true)}>
                       <Square />
                       Detener todas las sesiones…
+                    </DropdownMenuItem>
+                    <DropdownMenuItem className="sm:hidden" onClick={() => void editor.open()}>
+                      <SquareArrowOutUpRight />
+                      {editor.label}
                     </DropdownMenuItem>
                     <DropdownMenuItem onClick={() => setUi({ importFor: project.id })}>
                       <History />

@@ -1,17 +1,14 @@
 import { FolderGit2, GitBranch, GitCommitHorizontal, SquareArrowOutUpRight } from "lucide-react"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { toast } from "sonner"
 
 import type { ModelOption, Project, ProjectOverview, RepoInfo } from "@shared/types"
 
 import { GithubMark } from "@/components/github-mark"
-import { Button } from "@/components/ui/button"
 import { LoadError } from "@/components/ui/load-error"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
-import { useCan } from "@/lib/access"
 import { api } from "@/lib/api"
-import { EDITOR_NAMES, useEditor } from "@/lib/editor"
+import { useOpenInEditor } from "@/lib/editor"
 import { costsByModel } from "@/lib/models"
 import { basename, timeAgo, tokens, tokensFull, usd } from "@/lib/format"
 import { useStore } from "@/lib/store"
@@ -89,23 +86,9 @@ function repoName(r: RepoInfo) {
   return r.github ? `${r.github.owner}/${r.github.repo}` : basename(r.path) || r.name
 }
 
-/** Abre el proyecto (o una de sus carpetas) en el editor de Ajustes; si falla, lo dice. */
-function useOpenInEditor(projectId: string) {
-  return async (path?: string) => {
-    try {
-      await api.openProjectInEditor(projectId, path)
-    } catch (err) {
-      toast.error("No se pudo abrir en el editor", { description: err instanceof Error ? err.message : String(err) })
-    }
-  }
-}
-
 function OpenFolder({ projectId, path }: { projectId: string; path: string }) {
-  const settings = useEditor()
-  const open = useOpenInEditor(projectId)
-  const manage = useCan("manage")
-  if (!manage) return null
-  const label = `Abrir en ${settings ? EDITOR_NAMES[settings.kind] : "VS Code"}`
+  const { open, can, label } = useOpenInEditor(projectId)
+  if (!can) return null
   return (
     <Tooltip>
       <TooltipTrigger asChild>
@@ -120,20 +103,6 @@ function OpenFolder({ projectId, path }: { projectId: string; path: string }) {
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
     </Tooltip>
-  )
-}
-
-/** "Abrir en VS Code" (o el editor de Ajustes): la carpeta del proyecto entera. */
-function OpenProject({ projectId }: { projectId: string }) {
-  const settings = useEditor()
-  const open = useOpenInEditor(projectId)
-  const manage = useCan("manage")
-  if (!manage) return null
-  return (
-    <Button size="xs" variant="outline" className="shrink-0" onClick={() => void open()}>
-      <SquareArrowOutUpRight />
-      Abrir en {settings ? EDITOR_NAMES[settings.kind] : "VS Code"}
-    </Button>
   )
 }
 
@@ -251,7 +220,6 @@ export function ProjectRepos({ project, data, error, onRetry }: { project: Proje
         icon={<GitBranch />}
         title="Repos"
         summary={data?.repos.length ? <RepoSummary repos={data.repos} /> : undefined}
-        actions={<OpenProject projectId={project.id} />}
       />
       <div className="space-y-4 px-4 py-3">
         {!data && error ? (

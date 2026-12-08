@@ -607,7 +607,8 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
   app.post<{ Params: { id: string }; Body: { path?: string } }>("/api/projects/:id/open-in-editor", (req, reply) =>
     guard(reply, async () => {
       const p = requireProject(req.params.id)
-      const dir = await projectFolder(p.repoPath, req.body?.path)
+      const sessionDirs = db.listSessions().filter((s) => s.projectId === p.id && s.worktree).map((s) => s.cwd)
+      const dir = await projectFolder(p.repoPath, req.body?.path, sessionDirs)
       await editor.openFolder(dir)
       return { dir }
     })
