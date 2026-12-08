@@ -9,7 +9,7 @@ import type { Hub } from "../src/hub.ts"
 import type { SendOptions, SessionManager } from "../src/sessions.ts"
 import type { ServerMessage, TimelineEvent } from "../src/shared/types.ts"
 import { CATALOG, Clis, type CliSpec } from "../src/clis.ts"
-import { compareTasks, normalizeTags, orderTasks, tagGroups } from "../src/shared/task-order.ts"
+import { compareTasks, normalizeTags, orderTasks, tagGroups, taskDueSoon, taskUrgent } from "../src/shared/task-order.ts"
 import type { UserTask } from "../src/shared/types.ts"
 import { CLI_DONE_NOTE, detectCli, sameTask, UserTasks } from "../src/user-tasks.ts"
 
@@ -310,6 +310,18 @@ describe("orden y etiquetas", () => {
     const c = t({ title: "C dominio 2", priority: 3, tags: ["dominio"] })
     const d = t({ title: "D sin prioridad" })
     assert.deepEqual(orderTasks([d, c, b, a]).map((x) => x.title), ["A dominio 1", "C dominio 2", "B otra", "D sin prioridad"])
+  })
+
+  it("pide atención la que frena a una sesión o vence en las próximas 24 horas (o ya venció)", () => {
+    const now = Date.UTC(2026, 9, 7, 12)
+    const hour = 3600_000
+    assert.equal(taskUrgent(t({}), now), false)
+    assert.equal(taskUrgent(t({ blocking: true }), now), true)
+    assert.equal(taskUrgent(t({ due: now + 23 * hour }), now), true)
+    assert.equal(taskUrgent(t({ due: now - hour }), now), true, "vencida")
+    assert.equal(taskUrgent(t({ due: now + 3 * 24 * hour }), now), false)
+    assert.equal(taskDueSoon(t({ due: null }), now), false)
+    assert.equal(taskUrgent(t({ blocking: true, status: "done" }), now), false, "cerrada: no")
   })
 })
 

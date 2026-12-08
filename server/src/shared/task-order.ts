@@ -85,3 +85,15 @@ export function tagGroups(tasks: UserTask[]): Map<string, TagGroup> {
 export function groupTag(t: UserTask, groups: Map<string, TagGroup>): string | null {
   return t.tags.find((x) => groups.has(x)) ?? null
 }
+
+/** "Vence pronto": en las próximas 24 horas, o ya venció. */
+export const DUE_SOON_MS = 24 * 60 * 60 * 1000
+
+export function taskDueSoon(t: Pick<UserTask, "status" | "due">, now: number): boolean {
+  return t.status === "open" && t.due !== null && t.due - now <= DUE_SOON_MS
+}
+
+/** Pide atención: frena a una sesión o vence pronto (el chip de tareas flotante se pone en alerta). */
+export function taskUrgent(t: Pick<UserTask, "status" | "blocking" | "due">, now: number): boolean {
+  return t.status === "open" && (t.blocking || taskDueSoon(t, now))
+}

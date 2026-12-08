@@ -7,6 +7,8 @@
 //   Alt+flechas en Linux, ⌥⌘ en la Mac (⌥ solo mueve por párrafo y ⌥+letra escribe caracteres:
 //   en un teclado en español, @, [ o ~ salen con ⌥). Las de una tecla sola (?, End), solo afuera.
 // - En la terminal, nada: todas sus teclas son de la shell (Alt+flechas, Ctrl+K de readline…).
+// - Alt+P (⌥⌘P) abre las tareas para vos: Alt+T es la letra del menú Herramientas de Firefox, y Alt+F/E/D
+//   (menú del navegador, barra de direcciones) tampoco sirven. WebKitGTK no usa ninguna Alt+letra.
 // - Las letras se reconocen por `code` (la tecla física): con ⌥ la Mac cambia `key` (⌥N es "˜").
 
 export type ShortcutId =
@@ -16,6 +18,7 @@ export type ShortcutId =
   | "next-session"
   | "next-needs-you"
   | "jump-to-end"
+  | "tasks"
   | "interrupt"
 
 export interface KeyLike {
@@ -51,6 +54,7 @@ export const SHORTCUTS: ShortcutInfo[] = [
   { id: "next-needs-you", label: "Ir a la próxima sesión que te necesita", keys: { linux: ["Alt", "N"], mac: ["⌥", "⌘", "N"] } },
   { id: "prev-session", label: "Sesión anterior del proyecto", keys: { linux: ["Alt", "↑"], mac: ["⌥", "⌘", "↑"] } },
   { id: "next-session", label: "Sesión siguiente del proyecto", keys: { linux: ["Alt", "↓"], mac: ["⌥", "⌘", "↓"] } },
+  { id: "tasks", label: "Abrir o cerrar las tareas para vos del proyecto", keys: { linux: ["Alt", "P"], mac: ["⌥", "⌘", "P"] } },
   { id: "jump-to-end", label: "Ir a lo último del chat", keys: { linux: ["Alt", "⇧", "↓"], mac: ["⌥", "⌘", "⇧", "↓"] } },
   {
     id: "interrupt",
@@ -91,6 +95,7 @@ export function matchShortcut(e: KeyLike, ctx: KeyContext): ShortcutId | null {
     if (e.code === "ArrowUp" && !e.shiftKey) return "prev-session"
     if (e.code === "ArrowDown") return e.shiftKey ? "jump-to-end" : "next-session"
     if (e.code === "KeyN" && !e.shiftKey) return "next-needs-you"
+    if (e.code === "KeyP" && !e.shiftKey) return "tasks"
     return null
   }
   if (e.key === "Escape" && plain(e) && !e.shiftKey) return e.repeat ? null : "interrupt"
