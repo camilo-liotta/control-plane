@@ -30,6 +30,8 @@ export interface EnvVar {
   tail: string
   /** El valor original tenía saltos de línea reales (se vuelven a escribir así, no como `\n`). */
   multiline: boolean
+  /** Sus saltos de línea son CRLF: los reales de un valor multilínea se vuelven a escribir así. */
+  crlf: boolean
 }
 
 export type EnvEntry = EnvOther | EnvVar
@@ -97,7 +99,8 @@ export function parseEnv(text: string): EnvDoc {
     if (close !== -1) {
       quote = q as '"' | "'"
       const inner = text.slice(valueAt + 1, close)
-      value = quote === '"' ? unescapeDouble(inner) : inner
+      // Un valor multilínea se maneja siempre con "\n" (así lo edita un textarea); al armarlo se vuelve a CRLF si hace falta.
+      value = (quote === '"' ? unescapeDouble(inner) : inner).replace(/\r\n/g, "\n")
       // El resto de la línea donde cierran las comillas (un comentario, por ejemplo).
       const last = lineEnd(text, close)
       end = last.end
@@ -111,7 +114,7 @@ export function parseEnv(text: string): EnvDoc {
       value = bare.trimEnd()
       tail = rest.slice(value.length)
     }
-    entries.push({ kind: "var", key, value, exported: /export/.test(prefix), quote, raw: text.slice(pos, end), eol, prefix, sep, tail, multiline })
+    entries.push({ kind: "var", key, value, exported: /export/.test(prefix), quote, raw: text.slice(pos, end), eol, prefix, sep, tail, multiline, crlf: eol === "\r\n" || text.slice(pos, end).includes("\r\n") })
     pos = end + eol.length
   }
   return { entries }
@@ -127,7 +130,9 @@ function encodeValue(v: EnvVar): string {
 }
 
 function build(v: EnvVar): string {
-  return `${v.prefix}${v.key}${v.sep}${encodeValue(v)}${v.tail}`
+  // Los saltos reales que quedan en lo armado (valores multilínea) siguen el final de línea del archivo.
+  const value = v.crlf ? encodeValue(v).replace(/\n/g, "\r\n") : encodeValue(v)
+  return `${v.prefix}${v.key}${v.sep}${value}${v.tail}`
 }
 
 /** El texto del documento. Lo que no se tocó sale idéntico al original. */
@@ -171,10 +176,49 @@ export function setEnvKey(doc: EnvDoc, index: number, key: string): EnvDoc {
 /** Agrega `KEY=value` al final. */
 export function addEnvVar(doc: EnvDoc, key: string, value = ""): EnvDoc {
   const eol = docEol(doc)
-  const entry: EnvVar = { kind: "var", key, value, exported: false, quote: "", raw: null, eol, prefix: "", sep: "=", tail: "", multiline: false }
+  const entry: EnvVar = { kind: "var", key, value, exported: false, quote: "", raw: null, eol, prefix: "", sep: "=", tail: "", multiline: false, crlf: eol === "\r\n" }
   return { entries: [...doc.entries, entry] }
 }
 
 export function removeEnvEntry(doc: EnvDoc, index: number): EnvDoc {
   return { entries: doc.entries.filter((_, i) => i !== index) }
+}
+
+/** El texto con todos los saltos como "\n": lo que muestra y devuelve un `textarea`, que normaliza CRLF. */
+export const toLf = (text: string) => text.replace(/\r\n/g, "\n")
+
+/** El final de línea que predomina (CRLF si hay más CRLF que LF solos; en un empate, el de la primera línea). */
+export function dominantEol(text: string): "\n" | "\r\n" {
+  const crlf = (text.match(/\r\n/g) ?? []).length
+  const lf = (text.match(/\n/g) ?? []).length - crlf
+  if (crlf === lf) return /\r?\n/.exec(text)?.[0] === "\r\n" ? "\r\n" : "\n"
+  return crlf > lf ? "\r\n" : "\n"
+}
+
+/**
+ * Aplica a `prev` lo que cambió un `textarea` (`nextLf`, ya con "\n" a secas): lo que no se tocó queda
+ * byte a byte como estaba, con sus finales de línea, sea LF, CRLF o una mezcla; lo que se escribió usa el
+ * final de línea que predomina en el archivo. Sin cambios, devuelve `prev` tal cual.
+ */
+export function applyLfEdit(prev: string, nextLf: string): string {
+  const prevLf = toLf(prev)
+  if (prevLf === nextLf) return prev
+  let p = 0
+  const max = Math.min(prevLf.length, nextLf.length)
+  while (p < max && prevLf[p] === nextLf[p]) p++
+  let sfx = 0
+  while (sfx < max - p && prevLf[prevLf.length - 1 - sfx] === nextLf[nextLf.length - 1 - sfx]) sfx++
+  // Índice en `prev` de la posición `n` del texto con "\n": cada "\r\n" cuenta como un solo carácter.
+  const rawIndex = (n: number) => {
+    let lf = 0
+    let i = 0
+    while (lf < n && i < prev.length) {
+      i += prev[i] === "\r" && prev[i + 1] === "\n" ? 2 : 1
+      lf++
+    }
+    return i
+  }
+  const eol = dominantEol(prev)
+  const middle = nextLf.slice(p, nextLf.length - sfx)
+  return prev.slice(0, rawIndex(p)) + (eol === "\r\n" ? middle.replace(/\n/g, "\r\n") : middle) + prev.slice(rawIndex(prevLf.length - sfx))
 }

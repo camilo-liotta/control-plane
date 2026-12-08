@@ -46,6 +46,7 @@ function StopControl({ task, session }: { task: BackgroundTask; session: Session
     return (
       <span className="flex flex-wrap items-center gap-1.5 text-xs">
         <span className="text-muted-foreground">¿Cortar {task.kind === "monitor" ? "la escucha" : "el comando"}?</span>
+        <span className="basis-full text-2xs text-muted-foreground">La sesión se entera y puede responder (gasta un turno).</span>
         <Button size="xs" variant="destructive" onClick={() => void stop()}>
           Cortar
         </Button>

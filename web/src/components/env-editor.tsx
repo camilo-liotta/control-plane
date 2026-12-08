@@ -2,7 +2,7 @@ import { Eye, EyeOff, GitCommitHorizontal, Plus, SquareArrowOutUpRight, Trash2, 
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import type { EnvFile } from "@shared/types"
-import { addEnvVar, isValidEnvKey, parseEnv, removeEnvEntry, serializeEnv, setEnvKey, setEnvValue, type EnvDoc } from "@shared/env-file"
+import { addEnvVar, applyLfEdit, toLf, isValidEnvKey, parseEnv, removeEnvEntry, serializeEnv, setEnvKey, setEnvValue, type EnvDoc } from "@shared/env-file"
 
 import { Button } from "@/components/ui/button"
 import { ConfirmAction } from "@/components/ui/confirm-action"
@@ -51,6 +51,19 @@ function ValueField({ value, shown, onChange, label }: { value: string; shown: b
         wrap="off"
         onChange={(e) => onChange(e.target.value)}
         className="min-h-8 w-full min-w-0 resize-y rounded-lg border border-input bg-card px-2.5 py-1.5 font-mono text-xs outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring/35 dark:bg-input/20"
+      />
+    )
+  }
+  if (value.includes("\n")) {
+    // Un valor de varias líneas oculto no se edita (un input de una línea le comería los saltos): hay que mostrarlo.
+    return (
+      <Input
+        aria-label={`${label} (varias líneas, oculto)`}
+        readOnly
+        type="password"
+        value={"•".repeat(12)}
+        title="Valor de varias líneas: mostralo (el ojo) para editarlo"
+        className="h-8 cursor-not-allowed font-mono text-xs opacity-70 md:text-xs"
       />
     )
   }
@@ -347,8 +360,9 @@ function EnvEditor({ target, file }: { target: EnvTarget; file: EnvFile | undefi
           {...RAW}
           aria-label="Contenido del archivo"
           wrap="off"
-          value={text}
-          onChange={(e) => setText(e.target.value)}
+          // El textarea trabaja con "\n": se muestra así y lo que escribís se aplica sin perder los CRLF del archivo.
+          value={toLf(text)}
+          onChange={(e) => setText((prev) => applyLfEdit(prev, e.target.value))}
           className="min-h-0 flex-1 resize-none bg-card px-3 py-2 font-mono text-xs leading-relaxed outline-none dark:bg-input/10"
         />
       )}

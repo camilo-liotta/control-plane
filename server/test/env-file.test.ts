@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import { describe, it } from "node:test"
 
-import { addEnvVar, countEnvKeys, envVars, isValidEnvKey, parseEnv, removeEnvEntry, serializeEnv, setEnvKey, setEnvValue } from "../src/shared/env-file.ts"
+import { addEnvVar, applyLfEdit, dominantEol, toLf, countEnvKeys, envVars, isValidEnvKey, parseEnv, removeEnvEntry, serializeEnv, setEnvKey, setEnvValue } from "../src/shared/env-file.ts"
 
 const SAMPLE = [
   "# Base de datos",
@@ -121,5 +121,60 @@ describe("env-file: serialización", () => {
     assert.ok(!isValidEnvKey("1A"))
     assert.ok(!isValidEnvKey("A B"))
     assert.ok(!isValidEnvKey(""))
+  })
+})
+
+describe("env-file: CRLF y mezclas", () => {
+  const CRLF = 'A=1\r\n# nota\r\nMULTI="uno\r\ndos"\r\nB=2\r\n'
+  const MIXED = "A=1\r\nB=2\nC=3\r\nD=4\n"
+
+  it("vista Texto: sin cambios es idéntico, también con CRLF y mezcla", () => {
+    for (const t of [CRLF, MIXED, "x\r\n", "sin salto"]) assert.equal(applyLfEdit(t, toLf(t)), t)
+  })
+
+  it("vista Texto: escribir al final de un archivo CRLF lo deja entero en CRLF", () => {
+    assert.equal(applyLfEdit(CRLF, toLf(CRLF) + "C=3\n"), CRLF + "C=3\r\n")
+    assert.equal(applyLfEdit("A=1\r\nB=2\r\n", "A=1\nB=22\n"), "A=1\r\nB=22\r\n")
+  })
+
+  it("vista Texto: archivo mixto: lo que no se toca conserva su final; lo nuevo usa el predominante", () => {
+    assert.equal(dominantEol(MIXED), "\r\n")
+    assert.equal(dominantEol("A\nB\r\n"), "\n") // empate: el de la primera línea
+    assert.equal(dominantEol("A\r\nB\n"), "\r\n")
+    assert.equal(dominantEol("A\nB\nC\r\n"), "\n")
+    // Se edita C: A, B y D no se tocan.
+    assert.equal(applyLfEdit(MIXED, "A=1\nB=2\nC=33\nD=4\n"), "A=1\r\nB=2\nC=33\r\nD=4\n")
+    // Se agrega una línea al medio: usa CRLF (predominante), el resto igual.
+    assert.equal(applyLfEdit(MIXED, "A=1\nB=2\nNUEVA=1\nC=3\nD=4\n"), "A=1\r\nB=2\nNUEVA=1\r\nC=3\r\nD=4\n")
+  })
+
+  it("vista Texto: borrar y reemplazar en archivos con y sin CRLF", () => {
+    assert.equal(applyLfEdit("A=1\r\nB=2\r\n", "B=2\n"), "B=2\r\n")
+    assert.equal(applyLfEdit("A=1\nB=2\n", "A=1\nB=2\nC=3\n"), "A=1\nB=2\nC=3\n")
+    assert.equal(applyLfEdit("", "A=1\n"), "A=1\n")
+  })
+
+  it("vista Variables: una variable multilínea de un archivo CRLF se edita sin perder los \\r", () => {
+    const doc = parseEnv(CRLF)
+    const i = doc.entries.findIndex((e) => e.kind === "var" && e.key === "MULTI")
+    assert.equal(envVars(doc).find((v) => v.key === "MULTI")!.value, "uno\ndos") // el valor se maneja con \n
+    assert.equal(serializeEnv(setEnvValue(doc, i, "uno\ndos\ntres")), CRLF.replace("uno\r\ndos", "uno\r\ndos\r\ntres"))
+    // Sin editar, byte a byte.
+    assert.equal(serializeEnv(doc), CRLF)
+    // Editar otra variable no toca la multilínea.
+    const j = doc.entries.findIndex((e) => e.kind === "var" && e.key === "B")
+    assert.equal(serializeEnv(setEnvValue(doc, j, "9")), CRLF.replace("B=2", "B=9"))
+  })
+
+  it("vista Variables: agregar a un archivo CRLF usa CRLF", () => {
+    assert.equal(serializeEnv(addEnvVar(parseEnv("A=1\r\n"), "B", "2")), "A=1\r\nB=2\r\n")
+  })
+
+  it("un valor multilínea no se corrompe si se reenvía tal cual (lo que haría el campo oculto de solo lectura)", () => {
+    const t = 'MULTI="linea1\nlinea2"\n'
+    const doc = parseEnv(t)
+    const v = envVars(doc)[0]!
+    assert.equal(serializeEnv(setEnvValue(doc, 0, v.value)), t)
+    assert.equal(v.value, "linea1\nlinea2")
   })
 })
