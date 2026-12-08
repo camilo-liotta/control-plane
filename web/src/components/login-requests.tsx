@@ -4,11 +4,7 @@ import { Link } from "wouter"
 
 import type { Draft, LoginNeedState, LoginRequest } from "@shared/types"
 
-import { TonePill } from "@/components/status"
-// TEMPORAL (ver login-action-shim.tsx): pasa a "@/components/tools/cli-login" cuando entre el PR de TRAY.
-import { LoginAction } from "@/components/tools/login-action-shim"
-import { STATE } from "@/components/tools/cli-login"
-import type { Tone } from "@/lib/status"
+import { LoginAction } from "@/components/tools/cli-login"
 import { Button } from "@/components/ui/button"
 import { ConfirmAction } from "@/components/ui/confirm-action"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
@@ -21,9 +17,6 @@ import { cn } from "@/lib/utils"
 
 /** "GitHub CLI" o "GitHub CLI · personal" (si el CLI tiene varias credenciales). */
 export const needName = (n: Pick<LoginNeedState, "name" | "label">) => (n.label ? `${n.name} · ${n.label}` : n.name)
-
-/** El estado de un login para la pastilla: un CLI que no está instalado no tiene a qué loguearse todavía. */
-export const needState = (n: Pick<LoginNeedState, "state" | "installed">): { label: string; tone: Tone } => (n.installed === false ? { label: "No instalado", tone: "idle" } : STATE[n.state])
 
 /** "GitHub CLI", "GitHub CLI y Google Cloud CLI", "A, B y C" (con «(no instalado)» al que falta instalar). */
 export const needList = (needs: Pick<LoginNeedState, "name" | "label" | "installed">[]) => {
@@ -107,13 +100,11 @@ export function LoginRequestCard({ request }: { request: LoginRequest }) {
       </div>
     )
   }
-  const state = needState(request.state)
   return (
     <article data-login-request-id={request.id} data-login-request-status="pending" className="surface-card p-4">
       <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <KeyRound className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         <h3 className="font-medium">Hace falta que te loguees en {name}</h3>
-        <TonePill tone={state.tone}>{state.label}</TonePill>
         <span className="ml-auto text-xs text-muted-foreground" title={new Date(request.createdAt).toLocaleString("es-AR")}>
           {timeAgo(request.createdAt)}
         </span>
@@ -125,13 +116,11 @@ export function LoginRequestCard({ request }: { request: LoginRequest }) {
 
 /** El pedido como una fila de lista (tareas flotantes, Bandeja): el título, quién lo pidió, el botón y "Ya no hace falta". */
 export function LoginRequestRow({ request, className }: { request: LoginRequest; className?: string }) {
-  const state = needState(request.state)
   return (
     <li data-login-request-id={request.id} className={cn("px-4 py-3 sm:px-5", className)}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <KeyRound className="size-4 shrink-0 text-muted-foreground" aria-hidden />
         <span className="min-w-0 font-medium">Loguearte en {needName(request.state)}</span>
-        <TonePill tone={state.tone}>{state.label}</TonePill>
       </div>
       <LoginRequestBody request={request} showAsker />
     </li>

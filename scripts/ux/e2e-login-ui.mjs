@@ -115,6 +115,9 @@ try {
   // Los datos de la prueba: un pedido de login, dos propuestas frenadas (una se manda igual, la otra espera) y un plan frenado.
   const text = await tool(w.id, "request_login", { cli: "gh", why: "para publicar el PR de la migración" })
   const lr = /lr_\w+/.exec(text)[0]
+  // La cuenta de Claude Code: el pedido y una propuesta frenada por ese login (el botón es el de TRAY: AccountLogin)
+  const lrClaude = /lr_\w+/.exec(await tool(w.id, "request_login", { cli: "claude", why: "la cuenta perdió el login" }))?.[0]
+  const dClaude = /d_\w+/.exec(await tool(orq.id, "propose_prompt", { session: "W-API", title: "Seguir con Claude Code", prompt: "Seguí", model: "sonnet", effort: "medium", needsLogin: [{ cli: "claude" }] }))?.[0]
   const mk = async (title) => /d_\w+/.exec(await tool(orq.id, "propose_prompt", { session: "W-API", title, prompt: `${title}: abrí el PR con gh y avisame.`, model: "sonnet", effort: "medium", needsLogin: [{ cli: "gh" }] }))[0]
   const dSend = await mk("Abrir el PR (se manda igual)")
   const dWait = await mk("Abrir el segundo PR (espera el login)")
@@ -124,7 +127,7 @@ try {
   // Un CLI que no está instalado: la propuesta queda frenada y lo dice (no hay a qué loguearse todavía)
   const dNoInst = /d_\w+/.exec(await tool(orq.id, "propose_prompt", { session: "W-API", title: "Desplegar con gcloud", prompt: "Desplegá con gcloud", model: "sonnet", effort: "medium", needsLogin: [{ cli: "gcloud" }] }))?.[0]
   const dPlan = /d_\w+/.exec(plan)?.[0]
-  await until("las propuestas listas", async () => (await snap()).drafts.filter((d) => d.state === "ready").length >= (dPlan ? 4 : 3), 30000)
+  await until("las propuestas listas", async () => (await snap()).drafts.filter((d) => d.state === "ready").length >= (dPlan ? 5 : 4), 30000)
   console.log("pedido", lr, "· propuestas", dSend, dWait, dPlan ?? "(sin plan)")
 
   // `setup`: solo deja los datos (pedido pendiente y propuestas frenadas) y el server levantado, para mirarlo a mano o en WebKitGTK.
@@ -146,6 +149,12 @@ try {
       await t.ev(`document.querySelector('[data-login-request-id="${lr}"]').scrollIntoView({ block: "center" }); 1`)
       await sleep(300)
       await t.shot(`${SHOTS}/${tag}-1-pedido.png`)
+      if (lrClaude) {
+        check(`${tag}: el pedido de la cuenta de Claude Code trae su botón`, await t.ev(`!!document.querySelector('[data-login-request-id="${lrClaude}"][data-login-request-status="pending"] [data-login-account] button')`))
+        await t.ev(`document.querySelector('[data-login-request-id="${lrClaude}"]').scrollIntoView({ block: "center" }); 1`)
+        await sleep(300)
+        await t.shot(`${SHOTS}/${tag}-1b-pedido-claude.png`)
+      }
       // Las tareas flotantes: el chip suma el pedido y el grupo va arriba
       await t.press("[data-floating-tasks-chip]", 600)
       check(`${tag}: el grupo «Logins pendientes» está en las tareas flotantes`, await t.ev(`!!document.querySelector('[data-floating-logins] [data-login-request-id="${lr}"]')`))
@@ -155,6 +164,12 @@ try {
       await t.ev(`document.querySelector('[data-draft-id="${dWait}"]').scrollIntoView({ block: "center" }); 1`)
       await sleep(300)
       await t.shot(`${SHOTS}/${tag}-3-propuesta-frenada.png`)
+      if (dClaude) {
+        check(`${tag}: la propuesta frenada por Claude Code trae su botón`, await t.ev(`!!document.querySelector('[data-draft-id="${dClaude}"] [data-draft-blocked] [data-login-account] button')`))
+        await t.ev(`document.querySelector('[data-draft-id="${dClaude}"]').scrollIntoView({ block: "center" }); 1`)
+        await sleep(300)
+        await t.shot(`${SHOTS}/${tag}-3c-propuesta-claude.png`)
+      }
       if (dNoInst) {
         check(`${tag}: un CLI sin instalar se dice en la marca`, await t.ev(`/no instalado/i.test(document.querySelector('[data-draft-id="${dNoInst}"] [data-draft-blocked]')?.textContent ?? "")`))
       }
