@@ -82,7 +82,7 @@ export function EnvFilesSection() {
   const template = files?.find((f) => f.template)
   return (
     <Collapsible open={open} onOpenChange={(o) => toggle("sidebar-env-files", o)} asChild>
-      <SidebarGroup className="pt-0">
+      <SidebarGroup className="shrink-0 border-t border-sidebar-border/70 py-1.5">
         <SidebarGroupLabel asChild className="eyebrow">
           <CollapsibleTrigger className="w-full cursor-pointer gap-1 hover:text-foreground">
             <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} />
@@ -90,7 +90,8 @@ export function EnvFilesSection() {
             {files && files.length > 0 && <span className="ml-auto font-normal tabular-nums">{files.length}</span>}
           </CollapsibleTrigger>
         </SidebarGroupLabel>
-        <CollapsibleContent>
+        {/* Con muchos archivos, scroll propio: no le come el lugar a las sesiones. */}
+        <CollapsibleContent className="max-h-[min(36vh,14rem)] overflow-y-auto">
           {error && !files ? (
             <div className="px-2 py-1">
               <LoadError what="los .env" error={error} onRetry={reload} compact />

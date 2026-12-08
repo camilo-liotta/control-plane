@@ -538,8 +538,9 @@ export function AppSidebar() {
             )}
           </SidebarMenu>
         </SidebarGroup>
-        {manage && <EnvFilesSection />}
       </SidebarContent>
+      {/* Fija, fuera del scroll de los proyectos: los .env del proyecto actual quedan a mano. */}
+      {manage && <EnvFilesSection />}
       <SidebarFooter className="gap-3">
         <UsageMeter />
         <div className="flex items-center gap-1 px-1">
