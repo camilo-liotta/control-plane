@@ -67,6 +67,7 @@ const RULES: Readonly<Record<string, Rule>> = {
   "POST /api/drafts/:id/discard": { limit: "draft", needs: "respond", keys: NONE },
   // "Ya no hace falta" un pedido de login: sin cuerpo. (Enviar igual una propuesta frenada, `force`, no se abre desde afuera.)
   "POST /api/login-requests/:id/dismiss": { limit: "other", needs: "respond", keys: NONE },
+  "POST /api/secret-requests/:id/dismiss": { limit: "other", needs: "respond", keys: NONE },
   "POST /api/drafts/:id/plan/pause": { limit: "other", needs: "respond", keys: NONE },
   "POST /api/drafts/:id/plan/cancel": { limit: "other", needs: "respond", keys: NONE },
   "DELETE /api/projects/:id/afk": { limit: "other", needs: "respond", keys: NONE },

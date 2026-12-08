@@ -21,6 +21,7 @@ import type {
   Draft,
   LoginNeed,
   LoginRequest,
+  SecretRequest,
   DraftKind,
   PlanState,
   PlanStep,
@@ -516,6 +517,22 @@ const MIGRATIONS: string[] = [
     PRIMARY KEY (session_id, task_id)
   );
   `,
+  // Pedidos de secretos (request_secrets). Acá solo vive la definición (campos y destinos) y los resultados: los valores no se guardan nunca.
+  `
+  CREATE TABLE secret_requests (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    why TEXT,
+    fields TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    results TEXT,
+    created_at INTEGER NOT NULL,
+    done_at INTEGER
+  );
+  CREATE INDEX secret_requests_project ON secret_requests(project_id, status);
+  `,
 ]
 
 /** Un dispositivo emparejado (la fila de remote_devices; el hash es de la cookie, nunca la cookie). */
@@ -823,6 +840,29 @@ function toLoginRequest(r: Row): Omit<LoginRequest, "state"> {
     need: { cli: String(r.cli), credential: Number(r.credential) || 0 },
     why: str(r.why),
     status: String(r.status) as LoginRequest["status"],
+    createdAt: Number(r.created_at),
+    doneAt: num(r.done_at),
+  }
+}
+
+function parseJson<T>(v: unknown, fallback: T): T {
+  try {
+    return v === null || v === undefined ? fallback : (JSON.parse(String(v)) as T)
+  } catch {
+    return fallback
+  }
+}
+
+function toSecretRequest(r: Row): SecretRequest {
+  return {
+    id: String(r.id),
+    projectId: String(r.project_id),
+    sessionId: String(r.session_id),
+    title: String(r.title),
+    why: str(r.why),
+    fields: parseJson(r.fields, []),
+    status: String(r.status) as SecretRequest["status"],
+    results: parseJson(r.results, null),
     createdAt: Number(r.created_at),
     doneAt: num(r.done_at),
   }
@@ -1607,6 +1647,7 @@ export class Db {
       this.db.prepare(`DELETE FROM held_messages WHERE session_id IN (${sessionIds})`).run(id)
       this.db.prepare("DELETE FROM user_tasks WHERE project_id = ?").run(id)
       this.db.prepare("DELETE FROM login_requests WHERE project_id = ?").run(id)
+      this.db.prepare("DELETE FROM secret_requests WHERE project_id = ?").run(id)
       this.db.prepare("DELETE FROM credentials WHERE environment_id IN (SELECT id FROM environments WHERE project_id = ?)").run(id)
       this.db.prepare("DELETE FROM environments WHERE project_id = ?").run(id)
       this.db.prepare("DELETE FROM apps WHERE project_id = ?").run(id)
@@ -2035,6 +2076,36 @@ export class Db {
         : this.db.prepare("SELECT * FROM login_requests WHERE status = 'pending' OR done_at >= ? ORDER BY created_at").all(since)
     ) as Row[]
     return rows.map(toLoginRequest)
+  }
+
+  // ---------------------------------------------------------- secret requests (sin valores, nunca)
+
+  insertSecretRequest(r: SecretRequest) {
+    this.db
+      .prepare("INSERT INTO secret_requests (id, project_id, session_id, title, why, fields, status, results, created_at, done_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(r.id, r.projectId, r.sessionId, r.title, r.why, JSON.stringify(r.fields), r.status, r.results ? JSON.stringify(r.results) : null, r.createdAt, r.doneAt)
+  }
+
+  updateSecretRequest(id: string, patch: { status?: SecretRequest["status"]; results?: SecretRequest["results"]; doneAt?: number | null }) {
+    const sets: string[] = []
+    const vals: SqlValue[] = []
+    if (patch.status !== undefined) (sets.push("status = ?"), vals.push(patch.status))
+    if (patch.results !== undefined) (sets.push("results = ?"), vals.push(patch.results ? JSON.stringify(patch.results) : null))
+    if (patch.doneAt !== undefined) (sets.push("done_at = ?"), vals.push(patch.doneAt))
+    if (sets.length) this.db.prepare(`UPDATE secret_requests SET ${sets.join(", ")} WHERE id = ?`).run(...vals, id)
+  }
+
+  getSecretRequest(id: string): SecretRequest | null {
+    const r = this.db.prepare("SELECT * FROM secret_requests WHERE id = ?").get(id) as Row | undefined
+    return r ? toSecretRequest(r) : null
+  }
+
+  /** Los abiertos (pendientes, en curso o fallidos: se pueden reintentar) y los que se cerraron desde `closedSince`. */
+  listSecretRequests(opts: { closedSince?: number } = {}): SecretRequest[] {
+    const rows = this.db
+      .prepare("SELECT * FROM secret_requests WHERE status IN ('pending', 'running', 'failed') OR done_at >= ? ORDER BY created_at")
+      .all(opts.closedSince ?? 0) as Row[]
+    return rows.map(toSecretRequest)
   }
 
   // ------------------------------------------------------------- attachments

@@ -3,6 +3,7 @@ import fs from "node:fs"
 import path from "node:path"
 
 import { gitStrict } from "./git.ts"
+import { addEnvVar, isValidEnvKey, parseEnv, serializeEnv, setEnvValue } from "./shared/env-file.ts"
 import type { EnvFile, EnvFileContent } from "./shared/types.ts"
 
 /**
@@ -422,4 +423,59 @@ export async function createEnvFile(root: string, input: unknown, from?: unknown
   const stat = await fh.stat()
   await fh.close()
   return { path: segs.join("/"), text: seed.toString("utf8"), mtimeMs: stat.mtimeMs, hash: hashOf(seed) }
+}
+
+/**
+ * Para validar un destino antes de pedir nada: la ruta es de un `.env` válido, su carpeta existe en el
+ * proyecto y, si el archivo ya existe, es uno que se puede abrir. El archivo puede no existir todavía.
+ */
+export async function checkEnvTarget(root: string, input: unknown): Promise<void> {
+  const segs = parseEnvPath(input)
+  const rootReal = await realRoot(root)
+  const dir = await resolveDir(rootReal, segs.slice(0, -1))
+  try {
+    await fs.promises.lstat(path.join(dir, segs[segs.length - 1]))
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return
+    throw new EnvFileError(400, "No se pudo mirar el archivo")
+  }
+  await resolveExisting(root, input)
+}
+
+/**
+ * Pone `KEY=value` en un `.env`: cambia solo esa línea (la última, si la clave está repetida) o la agrega al
+ * final, y deja el resto como estaba. Si el archivo no existe lo crea con 0600. Si alguien lo cambia mientras
+ * tanto, vuelve a leerlo y reintenta. Nunca lleva el valor a un error.
+ */
+export async function upsertEnvValue(root: string, input: unknown, key: string, value: string): Promise<void> {
+  if (!isValidEnvKey(key)) throw new EnvFileError(400, "La clave no es válida")
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let cur: EnvFileContent
+    try {
+      cur = await readEnvFile(root, input)
+    } catch (err) {
+      if (!(err instanceof EnvFileError) || err.status !== 404) throw err
+      try {
+        cur = await createEnvFile(root, input)
+      } catch (e) {
+        if (e instanceof EnvFileError && e.code === "exists") continue
+        throw e
+      }
+    }
+    const doc = parseEnv(cur.text)
+    let last = -1
+    doc.entries.forEach((e, i) => {
+      if (e.kind === "var" && e.key === key) last = i
+    })
+    const text = serializeEnv(last >= 0 ? setEnvValue(doc, last, value) : addEnvVar(doc, key, value))
+    if (text === cur.text) return
+    try {
+      await writeEnvFile(root, input, text, cur.hash)
+      return
+    } catch (err) {
+      if (err instanceof EnvFileError && err.code === "changed_on_disk") continue
+      throw err
+    }
+  }
+  throw new EnvFileError(409, "El archivo no paró de cambiar", "changed_on_disk")
 }

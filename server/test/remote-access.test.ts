@@ -54,6 +54,7 @@ function snapshotDeps(s: Snapshot): Partial<RoutesDeps> {
     compaction: { list: () => [] },
     tasks: { list: () => [] },
     logins: { list: () => [] },
+    secretRequests: { list: () => [] },
     environments: { list: () => s.environments },
     apps: { all: () => s.apps },
   } as never

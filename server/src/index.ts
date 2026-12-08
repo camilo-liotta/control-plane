@@ -39,6 +39,7 @@ import { CliUsage } from "./cli-usage.ts"
 import { Clis } from "./clis.ts"
 import { UserTasks } from "./user-tasks.ts"
 import { Logins } from "./logins.ts"
+import { SecretRequests } from "./secret-requests.ts"
 import { Environments } from "./environments.ts"
 import { SkillMarket } from "./skill-market.ts"
 import { Tools } from "./tools.ts"
@@ -267,6 +268,8 @@ async function main() {
   const tasks = new UserTasks({ db, hub, sessions, clis, accounts })
   // Los logins que piden las sesiones o que frenan propuestas, con el sondeo que los renueva.
   const logins = new Logins({ db, hub, sessions, clis, accounts, tasks, orchestration })
+  // Los secretos que piden las sesiones: el usuario los carga en una tarjeta y van a sus destinos sin pasar por la conversación.
+  const secretRequests = new SecretRequests({ db, hub, sessions })
   // Un login de Claude Code que termina (bien o mal): se consulta de nuevo la cuenta y, si volvió, las sesiones frenadas siguen.
   clis.onLoginDone((job) => void loginWatch.onLoginJob(job))
   // Los entornos toman la URL de su app levantada; si la app se borra, quedan con la suya.
@@ -276,7 +279,7 @@ async function main() {
     return a ? apps.view(a) : null
   }
   const environments = new Environments({ db, hub, sessions, app: appView })
-  const deps = { db, hub, sessions, orchestration, afk, attachments, accounts, compaction, tools, overview: new Overview(db), skillMarket, clis, tasks, logins, environments, editor: new Editor({ home: config.home }), apps }
+  const deps = { db, hub, sessions, orchestration, afk, attachments, accounts, compaction, tools, overview: new Overview(db), skillMarket, clis, tasks, logins, secretRequests, environments, editor: new Editor({ home: config.home }), apps }
   // `remote` se crea más abajo: se lee recién al armar cada resumen.
   hub.setSummary(() => desktopSummary({ ...deps, remote: () => remote.control.active }))
 

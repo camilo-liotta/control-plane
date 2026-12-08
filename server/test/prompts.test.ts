@@ -73,6 +73,17 @@ describe("el protocolo y los otros proyectos", () => {
     }
   })
 
+  it("las dos sesiones piden los secretos con request_secrets y no por el chat", () => {
+    const orq = orchestratorProtocol(project, rec("ORQ", "orchestrator"), [])
+    const worker = workerProtocol(project, rec("W", "worker"), rec("ORQ", "orchestrator"), [])
+    for (const t of [orq, worker]) {
+      assert.match(t, /request_secrets/)
+      assert.match(t, /Nunca le pidas que (?:lo )?pegue/)
+      assert.match(t, /leelo del \.env o del secret manager, no del chat|lee del \.env o del secret manager, no del chat/)
+      assert.match(t, /\$CP_SECRET/)
+    }
+  })
+
   it("el worker que mergea sus PRs rebasea y revisa el diff antes", () => {
     const t = workerProtocol(project, rec("W", "worker"), rec("ORQ", "orchestrator"), [])
     assert.match(t, /Si mergeás vos tus propios PRs: antes de mergear, rebaseá sobre la rama principal/)

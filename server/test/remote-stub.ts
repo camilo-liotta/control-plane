@@ -30,6 +30,7 @@ export function stubDeps(over: Partial<RoutesDeps> = {}): RoutesDeps {
     clis: {},
     tasks: {},
     logins: {},
+    secretRequests: {},
     environments: {},
     editor: {},
     apps: {},
