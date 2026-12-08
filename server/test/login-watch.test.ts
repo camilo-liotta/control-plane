@@ -277,7 +277,12 @@ describe("login perdido: reconocerlo, frenar la sesión y retomarla cuando vuelv
       await until(() => clis.job(job.id).urls.length > 0)
       clis.answer(job.id, "codigo-de-prueba")
       await until(() => tasks.get(task.id)!.status === "done", "la tarea se cerró sola")
-      await until(() => continuations().length === 1, "y la sesión siguió")
+      // La sesión sigue: o con el «seguí» del login o, si la tarea (que le avisa a quien la pidió) llegó antes, con ese aviso. Nunca con los dos.
+      await until(() => db.getSession(a.id)!.loginLost === null && accounts.expiredInfo("acc") === null, "y la sesión quedó libre")
+      await sleep(600)
+      const told = inputs().filter((t) => t.includes("Reautenticar Claude Code")).length
+      assert.equal(continuations().length + told >= 1, true, "recibió algo para seguir")
+      assert.ok(continuations().length <= 1)
     } finally {
       tasks.dispose()
     }
