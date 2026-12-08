@@ -20,6 +20,10 @@ export interface BackgroundRecord extends BackgroundTask {
   runtimeStartedAt: number
   /** La ruta de la salida que informó Claude Code. No se manda a la web. */
   outputFile: string | null
+  /** Escucha: hasta dónde se contaron las líneas de su salida (null: todavía no se leyó). */
+  scanOffset: number | null
+  /** Escucha: cuándo se miró la salida por última vez (para no mirar más de una vez por segundo). */
+  scanAt: number
 }
 
 export interface BackgroundStore {
@@ -112,6 +116,8 @@ export class BackgroundTasks {
       claudeSessionIds: [],
       runtimeStartedAt,
       outputFile: null,
+      scanOffset: null,
+      scanAt: 0,
     }
   }
 
@@ -228,14 +234,39 @@ export class BackgroundTasks {
     this.store.save(sessionId, rec)
   }
 
-  /** Un evento de Monitor: una línea que le pasó a la sesión. */
+  /**
+   * Un evento de Monitor que Claude Code mostró en el stream. No todos se ven ahí (la mayoría solo abre un turno de la sesión sin
+   * decir de qué tarea): por eso, mientras se pueda leer su salida, los eventos son las líneas de esa salida (ver `scanned`).
+   */
   event(sessionId: string, taskId: string): boolean {
     const rec = this.tasks(sessionId).get(taskId)
     if (!rec || rec.status !== "running") return false
-    rec.eventCount++
+    if (rec.scanOffset === null) rec.eventCount++
     rec.lastEventAt = this.clock()
     this.put(sessionId, rec)
     return true
+  }
+
+  /** Las escuchas que corren y hay que volver a mirar (a lo sumo una vez por segundo cada una). */
+  monitorsToScan(sessionId: string, everyMs = 1000): BackgroundRecord[] {
+    const now = this.clock()
+    return [...this.tasks(sessionId).values()].filter((r) => r.kind === "monitor" && r.status === "running" && now - r.scanAt >= everyMs)
+  }
+
+  /** Las líneas nuevas que se leyeron de la salida de una escucha: son eventos que le pasó a la sesión. */
+  scanned(sessionId: string, taskId: string, scan: { lines: number; next: number; mtimeMs: number } | null): boolean {
+    const rec = this.tasks(sessionId).get(taskId)
+    if (!rec) return false
+    rec.scanAt = this.clock()
+    if (!scan) return false
+    // Si empieza de cero (la primera vez), lo que había ya cuenta; después, solo lo nuevo.
+    const before = rec.eventCount
+    if (rec.scanOffset === null) rec.eventCount = scan.lines
+    else rec.eventCount += scan.lines
+    rec.scanOffset = scan.next
+    if (rec.eventCount !== before) rec.lastEventAt = Math.round(scan.mtimeMs) || this.clock()
+    this.put(sessionId, rec)
+    return rec.eventCount !== before
   }
 
   /** Se le mandó a la sesión el pedido de cortarla (hasta que llegue el aviso final). */

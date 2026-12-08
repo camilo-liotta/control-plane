@@ -3,10 +3,12 @@ import { useMemo, useState } from "react"
 import { toast } from "sonner"
 import { Link } from "wouter"
 
+import { splitTasks } from "@shared/background-tasks"
 import { cancelState, type CancelState } from "@shared/cancel-scheduled"
 import { deliver } from "@shared/deliver"
 import type { ScheduledItem, Session } from "@shared/types"
 
+import { TaskRow } from "@/components/background-tasks"
 import { Section } from "@/components/panel-section"
 import { TonePill } from "@/components/status"
 import {
@@ -225,29 +227,48 @@ function ScheduledRow({ item, now, session, showSession }: { item: ScheduledItem
 
 const LOST_HINT = "Era solo de esa corrida de la sesión: Claude Code no la guarda y se pierde cuando el proceso termina."
 
-/** "Programado" en el panel de la sesión: sus crons, sus wakeups de /loop y sus rutinas. */
-export function SessionScheduled({ session }: { session: Session }) {
+/** Un subtítulo chico para separar lo que corre, lo programado y lo que terminó dentro de la sección. */
+function Group({ children }: { children: React.ReactNode }) {
+  return <h4 className="eyebrow pt-2 first:pt-0">{children}</h4>
+}
+
+/** Cuántas terminadas se ven antes de "Ver todas". */
+const FINISHED_SHOWN = 4
+
+/**
+ * "En segundo plano" en el panel de la sesión: lo que dejó corriendo (comandos, escuchas de eventos) y lo que
+ * programó (crons, wakeups de /loop, rutinas), juntos. Las terminadas de las últimas 24 h van abajo, apagadas.
+ */
+export function SessionBackground({ session }: { session: Session }) {
   const now = useNow(30_000)
+  const [allFinished, setAllFinished] = useState(false)
   const items = session.scheduled ?? []
+  const { running, finished } = splitTasks(session.backgroundTasks ?? [])
   const active = items.filter((i) => i.status === "active")
   const paused = active.filter((i) => i.paused)
   const next = active.filter((i) => i.nextAt).sort((a, b) => a.nextAt! - b.nextAt!)[0]
-  if (!items.length)
+  if (!items.length && !running.length && !finished.length)
     return (
-      <Section id="scheduled" title="Programado" summary="nada">
+      <Section id="scheduled" title="En segundo plano" summary="nada">
         <p className="text-xs text-muted-foreground">
-          Lo que la sesión programe (un <code className="font-mono">/loop</code>, un recordatorio o una tarea que se repite) aparece
-          acá, con cuándo corre.
+          Lo que la sesión deje corriendo (un servidor, una escucha de eventos) o programe (un <code className="font-mono">/loop</code>, un
+          recordatorio o una tarea que se repite) aparece acá, con su salida y la forma de cortarlo.
         </p>
       </Section>
     )
-  const summary = paused.length
-    ? `${paused.length} en pausa: la sesión está detenida`
-    : active.length
-      ? `${active.length} ${active.length === 1 ? "activa" : "activas"}${next ? ` · la próxima ${untilText(next.nextAt!, now)}` : ""}`
-      : "nada activo"
+  const parts = [
+    running.length ? `${running.length} corriendo` : null,
+    paused.length
+      ? `${paused.length} en pausa: la sesión está detenida`
+      : active.length
+        ? `${active.length} ${active.length === 1 ? "programada" : "programadas"}${next ? ` · la próxima ${untilText(next.nextAt!, now)}` : ""}`
+        : null,
+  ].filter(Boolean)
+  const summary = parts.length ? parts.join(" · ") : "nada activo"
+  const shown = allFinished ? finished : finished.slice(0, FINISHED_SHOWN)
+  const both = running.length > 0 && items.length > 0
   return (
-    <Section id="scheduled" title="Programado" count={active.length || undefined} pending={paused.length > 0} summary={summary}>
+    <Section id="scheduled" title="En segundo plano" count={running.length + active.length || undefined} pending={paused.length > 0} summary={summary}>
       <div className="space-y-2">
         {paused.length > 0 && (
           <p role="note" className={cn("rounded-xl px-3 py-2 text-xs leading-snug", toneSoft.pending, "text-foreground")}>
@@ -255,22 +276,62 @@ export function SessionScheduled({ session }: { session: Session }) {
             Claude Code te pregunta antes de correrlo.
           </p>
         )}
-        {items.some((i) => i.status === "lost") && <p className="text-2xs leading-snug text-muted-foreground">{LOST_HINT}</p>}
-        <ul className="divide-y">
-          {items.map((i) => (
-            <ScheduledRow key={i.id} item={i} now={now} session={session} />
-          ))}
-        </ul>
+        {running.length > 0 && (
+          <>
+            {both && <Group>Corriendo</Group>}
+            <ul className="divide-y">
+              {running.map((t) => (
+                <TaskRow key={t.id} task={t} session={session} now={now} />
+              ))}
+            </ul>
+          </>
+        )}
+        {items.length > 0 && (
+          <>
+            {both && <Group>Programado</Group>}
+            {items.some((i) => i.status === "lost") && <p className="text-2xs leading-snug text-muted-foreground">{LOST_HINT}</p>}
+            <ul className="divide-y">
+              {items.map((i) => (
+                <ScheduledRow key={i.id} item={i} now={now} session={session} />
+              ))}
+            </ul>
+          </>
+        )}
+        {finished.length > 0 && (
+          <>
+            <Group>Terminadas (últimas 24 h)</Group>
+            <ul className="divide-y">
+              {shown.map((t) => (
+                <TaskRow key={t.id} task={t} session={session} now={now} />
+              ))}
+            </ul>
+            {finished.length > FINISHED_SHOWN && (
+              <Button size="xs" variant="ghost" onClick={() => setAllFinished((v) => !v)}>
+                {allFinished ? "Ver menos" : `Ver las ${finished.length}`}
+              </Button>
+            )}
+          </>
+        )}
       </div>
     </Section>
   )
 }
 
-/** "Programado" en el resumen del proyecto: lo activo de todas sus sesiones, por la próxima ejecución. */
-export function ProjectScheduled({ sessions }: { sessions: Session[] }) {
+/**
+ * "En segundo plano" en el resumen del proyecto: lo que corre en todas sus sesiones (con "Ver salida" y "Cortar")
+ * y lo programado que sigue activo, por la próxima ejecución.
+ */
+export function ProjectBackground({ sessions }: { sessions: Session[] }) {
   const now = useNow(30_000)
   const open = useSectionOpen("project-scheduled")
   const toggle = usePanelSections((s) => s.toggle)
+  const tasks = useMemo(
+    () =>
+      sessions
+        .flatMap((s) => splitTasks(s.backgroundTasks ?? []).running.map((task) => ({ task, session: s })))
+        .sort((a, b) => b.task.startedAt - a.task.startedAt),
+    [sessions]
+  )
   const rows = useMemo(
     () =>
       sessions
@@ -278,19 +339,29 @@ export function ProjectScheduled({ sessions }: { sessions: Session[] }) {
         .sort((a, b) => (a.item.nextAt ?? Infinity) - (b.item.nextAt ?? Infinity)),
     [sessions]
   )
-  if (!rows.length) return null
+  if (!rows.length && !tasks.length) return null
   const paused = rows.filter((r) => r.item.paused).length
   const next = rows.find((r) => r.item.nextAt)
   return (
-    <Collapsible open={open} onOpenChange={(v) => toggle("project-scheduled", v)} className="border-b">
+    <Collapsible open={open} onOpenChange={(v) => toggle("project-scheduled", v)} className="border-b" data-project-background>
       <CollapsibleTrigger className="group flex w-full min-w-0 items-center gap-2 px-4 py-3 text-left outline-none hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset">
         <ChevronRight className="size-4 shrink-0 text-muted-foreground transition-transform group-data-[state=open]:rotate-90" />
         <CalendarClock className="size-4 shrink-0 text-muted-foreground" />
         <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 text-sm">
-          <span className="font-medium">Programado</span>
+          <span className="font-medium">En segundo plano</span>
           <span className="text-xs text-muted-foreground">
-            {" · "}
-            {rows.length} {rows.length === 1 ? "programada" : "programadas"}
+            {tasks.length > 0 && (
+              <>
+                {" · "}
+                <span className="text-status-working">{tasks.length} corriendo</span>
+              </>
+            )}
+            {rows.length > 0 && (
+              <>
+                {" · "}
+                {rows.length} {rows.length === 1 ? "programada" : "programadas"}
+              </>
+            )}
             {next && (
               <>
                 {" · la próxima "}
@@ -306,12 +377,21 @@ export function ProjectScheduled({ sessions }: { sessions: Session[] }) {
           </span>
         </span>
       </CollapsibleTrigger>
-      <CollapsibleContent className="px-4 pb-4 pl-10">
-        <ul className="grid gap-x-6 lg:grid-cols-2">
-          {rows.map(({ item, session }) => (
-            <ScheduledRow key={`${session.id}-${item.id}`} item={item} now={now} session={session} showSession />
-          ))}
-        </ul>
+      <CollapsibleContent className="space-y-2 px-4 pb-4 pl-10">
+        {tasks.length > 0 && (
+          <ul className="grid gap-x-6 lg:grid-cols-2">
+            {tasks.map(({ task, session }) => (
+              <TaskRow key={`${session.id}-${task.id}`} task={task} session={session} now={now} showSession />
+            ))}
+          </ul>
+        )}
+        {rows.length > 0 && (
+          <ul className="grid gap-x-6 lg:grid-cols-2">
+            {rows.map(({ item, session }) => (
+              <ScheduledRow key={`${session.id}-${item.id}`} item={item} now={now} session={session} showSession />
+            ))}
+          </ul>
+        )}
       </CollapsibleContent>
     </Collapsible>
   )

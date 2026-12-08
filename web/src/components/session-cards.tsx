@@ -5,6 +5,7 @@ import { Link } from "wouter"
 
 import type { Draft, Project, Report, Session } from "@shared/types"
 
+import { BackgroundBadge } from "@/components/background-tasks"
 import { ReviewGate } from "@/components/review-gate"
 import { StatusPill, TonePill } from "@/components/status"
 import { Button } from "@/components/ui/button"
@@ -36,6 +37,7 @@ export function WorkerCard({ session, lastReport }: { session: Session; lastRepo
             {unread}
           </span>
         )}
+        <BackgroundBadge session={session} plain />
         {session.subagentsRunning > 0 && (
           <span
             className="inline-flex items-center gap-1 text-2xs text-status-working"

@@ -16,7 +16,7 @@ import { ProjectEnvironments, useProjectEnvironments } from "@/components/projec
 import { overviewTotals, ProjectRepos, reposHaveChanges, useProjectOverview } from "@/components/project-overview"
 import { GraphLegend, ProjectGraph } from "@/components/project-graph"
 import { ReportCard } from "@/components/report-card"
-import { ProjectScheduled } from "@/components/scheduled"
+import { ProjectBackground } from "@/components/scheduled"
 import { OrchestratorCard, WorkerCard } from "@/components/session-cards"
 import { Lamp, SessionLamp } from "@/components/status"
 import { UserTasksCard } from "@/components/user-tasks"
@@ -446,9 +446,9 @@ export function ProjectBoard({ projectId }: { projectId: string }) {
             {/* Sin nada pendiente, Tareas para vos no ocupa el lugar de lo que te espera. */}
             {manage && !hasTasks && <UserTasksCard project={project} />}
 
-            {/* Lo programado: plegado, con su línea (no aparece si no hay nada). */}
+            {/* Lo que corre en segundo plano y lo programado: plegado, con su línea (no aparece si no hay nada). */}
             <div className="surface-card overflow-hidden empty:hidden [&>*]:border-b-0">
-              <ProjectScheduled sessions={liveSessions} />
+              <ProjectBackground sessions={liveSessions} />
             </div>
 
             {(pendingReports.length > 0 || pastReports.length > 0) && (

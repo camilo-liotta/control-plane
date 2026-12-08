@@ -1,6 +1,7 @@
 import { GripHorizontal, Minus, X } from "lucide-react"
 import * as React from "react"
 import { createPortal } from "react-dom"
+import { create } from "zustand"
 
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
@@ -50,6 +51,10 @@ interface Rect {
 
 const MARGIN = 8
 const NARROW = "(max-width: 639px)"
+/** Cuánto se corre en escalera la tercera ventana (y las que siguen). */
+const CASCADE = 36
+/** Dónde empieza (de arriba) la segunda ventana: debajo del encabezado de la página. */
+const TOP_RIGHT_Y = 84
 
 /** Mete `r` entera dentro de la ventana (`vw` × `vh`), achicándola si hace falta, sin bajar de `min`. */
 export function clampRect(r: Rect, vw: number, vh: number, min: { w: number; h: number }): Rect {
@@ -62,6 +67,12 @@ export function clampRect(r: Rect, vw: number, vh: number, min: { w: number; h: 
     y: Math.min(Math.max(r.y, MARGIN), Math.max(MARGIN, vh - h - MARGIN)),
   }
 }
+
+/**
+ * Cuál de las ventanas flotantes está arriba: la que se abrió o tocaste última. Todas van en `z-40`; la de arriba, en `z-[41]`
+ * (siguen debajo de los menús y diálogos, `z-50`). Así, con dos ventanas que se pisan, tocar una la trae al frente.
+ */
+const useFloatingTop = create<{ top: string | null; raise: (id: string) => void }>((set) => ({ top: null, raise: (id) => set({ top: id }) }))
 
 function useNarrow() {
   const [narrow, setNarrow] = React.useState(() => window.matchMedia(NARROW).matches)
@@ -88,10 +99,18 @@ function saveRect(key: string, r: Rect) {
   } catch {}
 }
 
-/** Abajo a la izquierda del área principal (al lado de la barra lateral), un poco arriba del composer del chat. */
+/**
+ * Abajo a la izquierda del área principal (al lado de la barra lateral), un poco arriba del composer del chat.
+ * Si ya hay otra ventana flotante a la vista (la del `.env`, la de una salida), la nueva va arriba a la derecha,
+ * debajo del encabezado de la página: así las dos barras de título quedan a la vista y se pueden mover por separado.
+ * Una tercera se corre en escalera desde ahí.
+ */
 function defaultRect(size: { w: number; h: number }): Rect {
   const left = document.querySelector('[data-slot="sidebar-inset"]')?.getBoundingClientRect().left ?? 0
-  return { x: left + 12, y: window.innerHeight - size.h - 112, ...size }
+  const others = [...document.querySelectorAll<HTMLElement>("[data-floating-window]")].filter((el) => getComputedStyle(el).display !== "none").length
+  if (others === 0) return { x: left + 12, y: window.innerHeight - size.h - 112, ...size }
+  const step = (others - 1) * CASCADE
+  return { x: window.innerWidth - size.w - 12 - step, y: TOP_RIGHT_Y + step, ...size }
 }
 
 export function FloatingWindow({
@@ -113,6 +132,8 @@ export function FloatingWindow({
   const ref = React.useRef<HTMLDivElement>(null)
   const chipRef = React.useRef<HTMLButtonElement>(null)
   const titleId = React.useId()
+  const raise = useFloatingTop((s) => s.raise)
+  const isTop = useFloatingTop((s) => s.top === titleId)
   const [rect, setRect] = React.useState<Rect | null>(null)
   const rectRef = React.useRef<Rect | null>(null)
   rectRef.current = rect
@@ -140,6 +161,11 @@ export function FloatingWindow({
     window.addEventListener("resize", on)
     return () => window.removeEventListener("resize", on)
   }, [open, fit])
+
+  // La que se abre, o se restaura, queda arriba.
+  React.useEffect(() => {
+    if (open && !minimized) raise(titleId)
+  }, [open, minimized, raise, titleId])
 
   // Enfocar al abrirse y al volver de minimizada (si el foco no estaba ya adentro).
   React.useEffect(() => {
@@ -240,10 +266,12 @@ export function FloatingWindow({
         aria-labelledby={titleId}
         tabIndex={-1}
         onKeyDown={onKeyDown}
+        onPointerDownCapture={() => raise(titleId)}
         style={narrow ? undefined : { left: rect.x, top: rect.y, width: rect.w, height: rect.h }}
         className={cn(
           minimized ? "hidden" : "flex",
-          "fixed z-40 flex-col overflow-hidden bg-popover text-popover-foreground shadow-xl outline-none",
+          isTop ? "z-[41]" : "z-40",
+          "fixed flex-col overflow-hidden bg-popover text-popover-foreground shadow-xl outline-none",
           narrow ? "inset-0 pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)]" : "rounded-xl border border-border ring-1 ring-foreground/5",
           className
         )}

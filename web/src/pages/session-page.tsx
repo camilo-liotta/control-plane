@@ -11,6 +11,7 @@ import { ContextMeter, Ring } from "@/components/context-meter"
 import { ModelPicker, ModelSubmenu, SubagentsChip } from "@/components/model-picker"
 import { PageHeader } from "@/components/page-header"
 import { SessionPanel } from "@/components/session-panel"
+import { BackgroundBadge } from "@/components/background-tasks"
 import { SessionLamp, StatusPill } from "@/components/status"
 import { FileRefScope } from "@/components/file-ref"
 import { FloatingTasks } from "@/components/floating-tasks"
@@ -35,6 +36,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { api } from "@/lib/api"
 import { tokens, usd } from "@/lib/format"
+import { scrollToBackgroundSection, useBackgroundOutput } from "@/lib/background"
 import { usePanelSections } from "@/lib/panel-sections"
 import { reveal } from "@/lib/reveal"
 import { scrollSpot } from "@shared/navigation"
@@ -71,6 +73,7 @@ export function SessionPage({ projectId, sessionId }: { projectId: string; sessi
   const [loadingOlder, setLoadingOlder] = useState(false)
   const setUi = useUi((s) => s.set)
   const pendingReveal = useUi((s) => s.reveal)
+  const panelRequest = useUi((s) => s.panelRequest)
   const terminalOpen = useTerminal((s) => !!s.open[sessionId])
   const toggleTerminal = useTerminal((s) => s.toggle)
   // Desde otro dispositivo: sin terminal ni gestión de la sesión; reanudar y detener piden "control"; escribir, "responder".
@@ -186,6 +189,21 @@ export function SessionPage({ projectId, sessionId }: { projectId: string; sessi
     return () => cancelAnimationFrame(raf)
   }, [pendingReveal, sessionId, events, setUi])
 
+  // La hoja del panel (z-50) taparía la ventana de la salida (z-40): al abrir una salida desde el panel, la hoja se cierra.
+  const outputOpen = useBackgroundOutput((s) => s.target !== null)
+  useEffect(() => {
+    if (outputOpen && !window.matchMedia("(min-width: 1024px)").matches) setPanelOpen(false)
+  }, [outputOpen])
+
+  // Alguien tocó el indicador de "en segundo plano" de esta sesión: se abre el panel (en angosto es una hoja) y se baja hasta la sección.
+  useEffect(() => {
+    if (!panelRequest || panelRequest.sessionId !== sessionId || !shown) return
+    setUi({ panelRequest: null })
+    if (!window.matchMedia("(min-width: 1024px)").matches) setPanelOpen(true)
+    const t = setTimeout(scrollToBackgroundSection, 250)
+    return () => clearTimeout(t)
+  }, [panelRequest, sessionId, shown, setUi])
+
   const onScroll = () => {
     const el = scroller.current
     if (!el) return
@@ -282,6 +300,7 @@ export function SessionPage({ projectId, sessionId }: { projectId: string; sessi
               <ContextMeter session={session} />
               {manage && <ModelPicker session={session} />}
             </div>
+            <BackgroundBadge session={session} />
             {!control ? null : running ? (
               <Button
                 size="sm"

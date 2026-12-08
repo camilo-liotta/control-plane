@@ -103,6 +103,17 @@ CP_UX_HOME=~/.cache/cp-ux/floating CP_UX_PORT=4740 node scripts/ux/e2e-floating-
 
 Recorre el chip y la tarjeta a 1440, 900 y 380 px, claro y oscuro, con la terminal abierta y cerrada, y las interacciones (Esc, clic afuera, Alt+P, fijar, otra sesión, hecha, tarea nueva). Capturas en `~/.cache/cp-ux/floating-tasks`.
 
+## En segundo plano (prueba de punta a punta)
+
+```bash
+env -u NODE_ENV npm run build -w web
+export CP_UX_HOME=~/.cache/cp-ux/background CP_UX_PORT=4725
+node scripts/ux/ux.mjs server --reset && node scripts/ux/ux.mjs seed && node scripts/ux/ux.mjs browser
+node scripts/ux/e2e-background.mjs
+```
+
+Deja en WEB un comando que corre, una escucha, un build que terminó y una migración que falló (el Claude falso: `BG shell|monitor <descripción>|<comando>`, `BGLINE`, `BGLOT`, `BGEND`), y recorre el panel, la salida en vivo (seguir el final, scrollear, "Ir al final"), las dos ventanas flotantes juntas (con el `.env`), el resumen del proyecto, la barra lateral y, al final, cortar. 1440, 900 y 380 px, claro y oscuro. Capturas en `~/.cache/cp-ux/background`. Escribe un `.env` de mentira en el repo sembrado de WEB. Si corrés `e2e-background` dos veces sobre el mismo sembrado, la segunda ya encuentra la escucha cortada: volvé a sembrar con `server --reset`.
+
 ## Apagar (siempre por pid)
 
 ```bash

@@ -44,7 +44,7 @@ import { fingerprintNotice, sectionHashes, type Fingerprint } from "./fingerprin
 import { withSubagents } from "./prompts.ts"
 import type { LiveSession } from "./restart.ts"
 import { BackgroundTasks, type BackgroundCall } from "./background.ts"
-import { readOutput, resolveOutputFile } from "./background-output.ts"
+import { readOutput, resolveOutputFile, scanLines } from "./background-output.ts"
 import { Schedules, SCHEDULE_TOOLS } from "./schedule.ts"
 import { cancelMessage, cancelState } from "./shared/cancel-scheduled.ts"
 import { clampJson, errorMessage, now, oneLine, plainText, shortId, token, uuid } from "./util.ts"
@@ -246,6 +246,7 @@ export class SessionManager extends EventEmitter<{
   /** Lo que dejó corriendo cada sesión en segundo plano (comandos, Monitor), armado del stream y guardado en la base. */
   private background: BackgroundTasks
   private bgBroadcast = new Map<string, NodeJS.Timeout>()
+  private monitorTimer: NodeJS.Timeout | null = null
   /** Últimos comandos conocidos por sesión (sirven aunque esté detenida) y los de cada cuenta. */
   private commands = new Map<string, SlashCommand[]>()
   private accountCommands = new Map<string, SlashCommand[]>()
@@ -302,6 +303,11 @@ export class SessionManager extends EventEmitter<{
     // Si el server se cortó, los procesos de las sesiones y lo que dejaron corriendo no siguen: no se sabe cómo terminó.
     db.markBackgroundLost(null, now())
     this.background.prune()
+    // Las líneas que van escribiendo las escuchas se cuentan seguido, aunque la sesión no diga nada.
+    this.monitorTimer = setInterval(() => {
+      for (const [id, rt] of this.runtimes) if (!rt.proc.exited && this.scanMonitors(id, 0)) this.touchBackground(id)
+    }, 3000)
+    this.monitorTimer.unref()
     // Si el server se cortó, ninguna sesión sigue viva: arrancan como detenidas.
     for (const s of db.listSessions()) {
       if (s.status !== "stopped") db.updateSession(s.id, { status: "stopped" })
@@ -352,7 +358,25 @@ export class SessionManager extends EventEmitter<{
     }
   }
 
+  /** Cuenta las líneas nuevas de la salida de las escuchas que corren: son lo que le pasaron a la sesión. */
+  private scanMonitors(id: string, everyMs = 1000): boolean {
+    let changed = false
+    for (const rec of this.background.monitorsToScan(id, everyMs)) {
+      let scan: { lines: number; next: number; mtimeMs: number } | null = null
+      try {
+        const file = resolveOutputFile({ id: rec.id, claudeSessionIds: rec.claudeSessionIds, outputFile: rec.outputFile, cwd: this.db.getSession(id)?.cwd ?? null })
+        if (file) {
+          this.background.rememberOutput(id, rec.id, file)
+          scan = scanLines(file, rec.scanOffset ?? 0)
+        }
+      } catch {}
+      changed = this.background.scanned(id, rec.id, scan) || changed
+    }
+    return changed
+  }
+
   private backgroundView(id: string, rt: Runtime | undefined): { backgroundTasks: BackgroundTask[]; backgroundRunning: number } {
+    this.scanMonitors(id)
     const backgroundTasks = this.background.view(id, rt && !rt.proc.exited ? { runtimeStartedAt: rt.startedAt } : null)
     return { backgroundTasks, backgroundRunning: backgroundTasks.filter((t) => t.status === "running").length }
   }
@@ -932,9 +956,12 @@ export class SessionManager extends EventEmitter<{
           break
         }
         case "bg_updated":
+          // Lo último que escribió una escucha, antes de darla por terminada.
+          if (action.status) this.scanMonitors(id, 0)
           if (this.background.updated(id, action)) this.touchBackground(id)
           break
         case "bg_ended":
+          this.scanMonitors(id, 0)
           if (this.background.ended(id, action)) this.touchBackground(id)
           break
         case "bg_list":
@@ -1673,6 +1700,7 @@ export class SessionManager extends EventEmitter<{
 
   async shutdown() {
     this.closing = true
+    if (this.monitorTimer) clearInterval(this.monitorTimer)
     for (const t of this.bgBroadcast.values()) clearTimeout(t)
     this.bgBroadcast.clear()
     for (const t of this.usageSaves.values()) clearTimeout(t)
