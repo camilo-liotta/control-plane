@@ -385,6 +385,17 @@ Las sesiones usan subagentes como siempre (la herramienta Agent de Claude Code).
 
 La orquestadora puede **pedirle a un worker subagentes específicos** en sus propuestas: nombre, rol, tarea, reglas (cláusulas), modelo, si corre en paralelo y si es de solo lectura. Aparecen en la tarjeta de la propuesta, los podés editar antes de enviar, y el worker los lanza tal cual.
 
+### En segundo plano: lo que una sesión deja corriendo
+
+Las sesiones suelen dejar cosas andando: un servidor (`Bash` con `run_in_background`) o una escucha (`Monitor`, que corre un comando y le pasa a la sesión cada línea como un evento). En el panel de la sesión, **En segundo plano** junta eso con lo programado (crons, `/loop`, rutinas):
+
+- Cada tarea que corre muestra qué es (el comando y su descripción), desde cuándo y, si es una escucha, cuántos eventos le pasó a la sesión y cuándo fue el último. Las que terminaron en las últimas 24 h quedan abajo, apagadas, con su estado y su código de salida. **Se perdió** es lo que quedó corriendo cuando la sesión se detuvo o se reinició sin avisar cómo terminó.
+- **Ver salida** abre una ventana flotante (la misma de los `.env`; en pantallas angostas, una hoja) con la salida en vivo: sigue el final salvo que scrollees para arriba (ahí aparece **Ir al final**), se copia y el estado de arriba cambia solo cuando la tarea termina. Se muestra el final (los últimos 64 KB al abrir) y se le sacan los tokens y claves que reconoce.
+- **Cortar** (con una confirmación corta) le manda a Claude Code el pedido `stop_task`: no mata procesos ni interrumpe el turno. Ojo: Claude Code avisa a la sesión de que la tarea se cortó, y eso le abre un turno nuevo, igual que cuando una tarea termina sola.
+- Una antena con el número marca a la sesión en el encabezado, en la barra lateral y en las tarjetas mientras tiene algo corriendo; tocarla abre la sección. El resumen del proyecto lista lo que corre en todas sus sesiones.
+
+Desde otro dispositivo se ve la lista y el estado, pero no la salida (puede traer secretos); **Cortar** pide el nivel Control.
+
 ### Importar sesiones que ya tenías abiertas
 
 Desde el menú del tablero, **Importar una sesión existente** lista las conversaciones de Claude Code en la carpeta del repo. Se traen con su historial y se retoman por su id, con el protocolo de control-plane.
@@ -487,11 +498,11 @@ Hay un nivel para todo el acceso (el techo) y cada dispositivo puede tener el su
 
 | Nivel | Qué permite |
 | --- | --- |
-| **Ver** (el de fábrica) | Proyectos, sesiones y conversaciones, sin las rutas de tu máquina ni los comandos de las apps. |
+| **Ver** (el de fábrica) | Proyectos, sesiones y conversaciones, sin las rutas de tu máquina ni los comandos de las apps. Lo que cada sesión tiene corriendo en segundo plano, sin su salida. |
 | **Ver y responder** | Además: mandar mensajes (sin adjuntos), contestar preguntas, rechazar permisos, interrumpir, editar el título y el prompt de un borrador y enviarlo o descartarlo, cancelar lo programado, pausar o cancelar un plan y salir de AFK. |
-| **Control** | Además: iniciar y detener sesiones, aprobar permisos, ponerse AFK y reanudar planes. Subir a Control pide una confirmación en la máquina. |
+| **Control** | Además: iniciar y detener sesiones, cortar lo que una sesión dejó corriendo en segundo plano, aprobar permisos, ponerse AFK y reanudar planes. Subir a Control pide una confirmación en la máquina. |
 
-**Nunca** están disponibles desde otro dispositivo, en ningún nivel: la terminal, abrir archivos o el editor, las credenciales, las cuentas y la configuración de Claude Code, las herramientas (MCP, skills, CLIs), crear o borrar proyectos y apagar o reiniciar el server. Con **Pedir confirmación en esta máquina para comandos (Bash)** prendido (lo normal), aprobar Bash y PowerShell solo se puede desde la máquina del server.
+**Nunca** están disponibles desde otro dispositivo, en ningún nivel: la terminal, la salida de las tareas en segundo plano, abrir archivos o el editor, las credenciales, las cuentas y la configuración de Claude Code, las herramientas (MCP, skills, CLIs), crear o borrar proyectos y apagar o reiniciar el server. Con **Pedir confirmación en esta máquina para comandos (Bash)** prendido (lo normal), aprobar Bash y PowerShell solo se puede desde la máquina del server.
 
 > **Responder o controlar equivale a ejecutar comandos.** Las sesiones corren con `--dangerously-skip-permissions` (junto con `--permission-prompt-tool stdio`; ver [Cómo funciona por dentro](#cómo-funciona-por-dentro)): cualquier mensaje que llegue a una sesión puede terminar ejecutando comandos en tu máquina sin pedir confirmación. Vinculá solo dispositivos tuyos y dales el nivel mínimo. La confirmación de Bash y PowerShell solo cubre los pocos pedidos de permiso que sí aparecen.
 

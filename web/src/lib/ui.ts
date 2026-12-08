@@ -44,6 +44,8 @@ interface UiState {
    * sección (con "tasks", el id de la tarea: el resumen del proyecto la abre; con "plan", el id del plan).
    */
   reveal: { kind: "proposals" | "tasks" | "environments" | "archived" | "plan" | "secret"; id: string; item?: string; at: number } | null
+  /** Pedido de mostrar "En segundo plano" en el panel de la sesión (el indicador de la barra, el encabezado o las tarjetas). La página de la sesión lo atiende y lo limpia. */
+  panelRequest: { sessionId: string; at: number } | null
   /** Versión nueva de la app de escritorio (la avisa la app; se actualiza desde el menú de su ícono). */
   desktopUpdate: { version: string; notesUrl: string } | null
   /** La actualización de la app falló: el motivo y lo último de su log (para "Ver log"). */
@@ -94,6 +96,7 @@ export const useUi = create<UiState>((set) => ({
   shortcuts: false,
   jumpToEnd: 0,
   reveal: null,
+  panelRequest: null,
   desktopUpdate: null,
   updateFailure: null,
   set: (patch) => set(patch),

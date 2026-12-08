@@ -18,6 +18,7 @@ import path from "node:path"
  *   "BG shell <descripción>|<comando>" y "BG monitor <descripción>|<comando>" dejan una tarea en segundo plano (un Bash con run_in_background
  *   o un Monitor) con los mismos avisos que el de verdad, y su salida en <tmp>/claude-<uid>/<cwd>/<sesión>/tasks/<id>.output;
  *   "BGLINE <n> <texto>" agrega una línea a la salida de la tarea n (1, 2, …; si es un Monitor, además se la pasa a la sesión como evento);
+ *   "BGLOT <n> <cantidad> <texto>" le agrega muchas líneas de una vez (para probar el scroll);
  *   "BGEND <n> <código>" la termina por su cuenta; un pedido stop_task la corta (como el de verdad, contesta "ok" aunque no exista).
  *   Con FAKE_LOG_CONTROL=<archivo> anota cada control_request que recibe;
  * - como el de verdad, --resume de una conversación sin transcript sale con "No conversation found";
@@ -139,12 +140,14 @@ const bgFinish = (t, patchStatus, status, summary) => {
 }
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const msg = JSON.parse(line)
+  if (process.env.FAKE_LOG_CONTROL && msg.type === "control_request") fs.appendFileSync(process.env.FAKE_LOG_CONTROL, JSON.stringify(msg) + "\n")
+  if (msg.type === "control_request" && msg.request?.subtype === "stop_task") {
+    const t = bg.find((x) => x.id === msg.request.task_id && x.status === "running")
+    if (t) bgFinish(t, "killed", "stopped", 'Task "' + t.description + '" was stopped by the user or by the app connected to this session')
+    out({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: {} } })
+    continue
+  }
   if (msg.type === "control_request") {
-    if (process.env.FAKE_LOG_CONTROL) fs.appendFileSync(process.env.FAKE_LOG_CONTROL, JSON.stringify(msg) + "\n")
-    if (msg.request?.subtype === "stop_task") {
-      const t = bg.find((x) => x.id === msg.request.task_id && x.status === "running")
-      if (t) bgFinish(t, "killed", "stopped", 'Task "' + t.description + '" was stopped by the user or by the app connected to this session')
-    }
     out({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: {} } })
     continue
   }
@@ -319,6 +322,14 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     const t = bg[Number(n) - 1]
     fs.appendFileSync(t.file, words.join(" ") + "\n")
     if (t.monitor) out({ type: "user", message: { role: "user", content: "<task-notification>\n<task-id>" + t.id + "</task-id>\n<summary>Monitor event: \"" + t.description + "\"</summary>\n<event>" + words.join(" ") + "</event>\n</task-notification>" }, isReplay: true, origin: { kind: "task-notification", producer: "session-task" }, uuid: "e-" + Math.random().toString(36).slice(2) })
+    result({})
+    continue
+  }
+  if (text.startsWith("BGLOT ")) {
+    const [n, count, ...words] = text.slice(6).split(" ")
+    const t = bg[Number(n) - 1]
+    const lines = Array.from({ length: Number(count) }, (_, i) => (words.join(" ") || "línea") + " " + (i + 1))
+    fs.appendFileSync(t.file, lines.join("\n") + "\n")
     result({})
     continue
   }

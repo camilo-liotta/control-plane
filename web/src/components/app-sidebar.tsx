@@ -12,6 +12,7 @@ import { EnvFilesSection } from "@/components/env-files-section"
 import { GithubMark } from "@/components/github-mark"
 import { SettingsMenu } from "@/components/settings-menu"
 import { SoundsMenu } from "@/components/sounds-menu"
+import { BackgroundBadge } from "@/components/background-tasks"
 import { Lamp, SessionLamp } from "@/components/status"
 import { limitTitle } from "@/lib/limit"
 import { useTheme } from "@/components/theme-provider"
@@ -87,6 +88,7 @@ function SessionLink({ session, active }: { session: Session; active: boolean })
           <span className={cn("name min-w-0 flex-1 truncate", session.kind === "orchestrator" && "text-muted-foreground", showUnread && "text-foreground")}>
             {name}
           </span>
+          <BackgroundBadge session={session} plain />
           {showUnread && (
             <span className="size-1.5 shrink-0 rounded-full bg-foreground/70">
               <span className="sr-only">, mensajes sin leer</span>

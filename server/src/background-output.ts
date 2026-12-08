@@ -97,6 +97,33 @@ export function resolveOutputFile(target: OutputTarget, roots: string[] = claude
   return null
 }
 
+/** Una línea de pie que Claude Code agrega al terminar la tarea ("[exited with code 0]", "[killed]"): no es salida de la tarea. */
+const FOOTER = /^\[(exited with code -?\d+|killed|stopped)\]$/
+
+/**
+ * Cuenta las líneas de salida nuevas desde `from` (solo las que terminaron con un salto de línea: la última, a medias, espera),
+ * sin las vacías ni el pie de Claude Code. `file` ya pasó por resolveOutputFile. Mira hasta `max` bytes por vez.
+ */
+export function scanLines(file: string, from: number, max = 1024 * 1024): { lines: number; next: number; mtimeMs: number } {
+  const noFollow = process.platform === "win32" ? 0 : (fs.constants.O_NOFOLLOW ?? 0)
+  const nonBlock = process.platform === "win32" ? 0 : (fs.constants.O_NONBLOCK ?? 0)
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | noFollow | nonBlock)
+  try {
+    const st = fs.fstatSync(fd)
+    if (!st.isFile()) throw new Error("La salida no es un archivo")
+    // El archivo se achicó (no debería): se cuenta de nuevo desde el principio.
+    const start = from > st.size ? 0 : from
+    const buf = Buffer.alloc(Math.min(max, st.size - start))
+    const read = buf.length ? fs.readSync(fd, buf, 0, buf.length, start) : 0
+    const end = buf.subarray(0, read).lastIndexOf(0x0a) + 1
+    if (end === 0) return { lines: 0, next: start, mtimeMs: st.mtimeMs }
+    const lines = buf.subarray(0, end).toString("utf8").split("\n").filter((l) => l.trim() !== "" && !FOOTER.test(l.trim())).length
+    return { lines, next: start + end, mtimeMs: st.mtimeMs }
+  } finally {
+    fs.closeSync(fd)
+  }
+}
+
 /** Cuántos bytes del final de `buf` son el principio de un carácter UTF-8 que todavía no llegó entero. */
 function incompleteTail(buf: Buffer, end: number): number {
   for (let back = 1; back <= 3 && back <= end; back++) {

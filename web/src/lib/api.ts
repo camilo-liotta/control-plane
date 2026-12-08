@@ -2,6 +2,8 @@ import { toast } from "sonner"
 
 import type {
   AfkLog,
+  BackgroundOutput,
+  BackgroundTask,
   Account,
   EnvFile,
   EnvFileContent,
@@ -280,6 +282,10 @@ export const api = {
     request<{ started: string[]; failed: { name: string; error: string }[] }>("POST", `/api/projects/${projectId}/apps/start-all`),
   stopAllApps: (projectId: string) => request("POST", `/api/projects/${projectId}/apps/stop-all`),
   saveEditor: (patch: Partial<EditorSettings>) => request<EditorSettings>("PUT", "/api/editor", patch),
+  stopBackgroundTask: (id: string, taskId: string) => request<BackgroundTask>("POST", `/api/sessions/${id}/background/${encodeURIComponent(taskId)}/stop`),
+  /** La cola de la salida (sin offset) o lo nuevo desde `offset`. Desde otro dispositivo el server la niega. */
+  backgroundOutput: (id: string, taskId: string, offset: number | null) =>
+    request<BackgroundOutput>("GET", `/api/sessions/${id}/background/${encodeURIComponent(taskId)}/output${offset === null ? "" : `?offset=${offset}`}`),
   cancelScheduled: (id: string, itemId: string, clientId: string) =>
     request<{ sent: boolean }>("POST", `/api/sessions/${id}/scheduled/${encodeURIComponent(itemId)}/cancel`, { clientId }),
   send: (id: string, text: string, attachmentIds: string[] = [], clientId?: string) =>

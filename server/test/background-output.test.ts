@@ -4,7 +4,7 @@ import os from "node:os"
 import path from "node:path"
 import { afterEach, beforeEach, describe, it } from "node:test"
 
-import { claudeTmpRoots, OUTPUT_CHUNK, projectDirName, readOutput, resolveOutputFile } from "../src/background-output.ts"
+import { claudeTmpRoots, OUTPUT_CHUNK, projectDirName, readOutput, resolveOutputFile, scanLines } from "../src/background-output.ts"
 
 const uid = process.getuid!()
 const SID = "11111111-2222-3333-4444-555555555555"
@@ -231,6 +231,24 @@ describe("salida de las tareas en segundo plano: leer el archivo", () => {
     assert.ok(!out.text.includes(gh))
     assert.ok(!out.text.includes("b".repeat(24)))
     assert.match(out.text, /ghp_•••/)
+  })
+
+  it("cuenta las líneas nuevas desde un offset, sin las vacías, el pie de Claude Code ni la última a medias", () => {
+    fs.writeFileSync(file, "uno\ndos\n\ntres")
+    const a = scanLines(file, 0)
+    assert.equal(a.lines, 2)
+    assert.equal(a.next, 9, "la línea sin terminar (\"tres\") espera")
+    fs.appendFileSync(file, "\ncuatro\n")
+    const b = scanLines(file, a.next)
+    assert.equal(b.lines, 2)
+    assert.equal(scanLines(file, b.next).lines, 0)
+    fs.appendFileSync(file, "\n[exited with code 0]\n")
+    const c = scanLines(file, b.next)
+    assert.equal(c.lines, 0, "el pie no es una línea de la escucha")
+    assert.ok(c.mtimeMs > 0)
+    // Un archivo que se achicó se cuenta de nuevo.
+    fs.writeFileSync(file, "a\n")
+    assert.equal(scanLines(file, 1000).lines, 1)
   })
 
   it("un archivo de otro usuario no se lee", () => {

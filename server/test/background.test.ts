@@ -197,6 +197,30 @@ describe("tareas en segundo plano: eventos reales del stream", () => {
     assert.ok(tracker.view("s1", { runtimeStartedAt: 1 }).every((t) => t.status === "completed"))
   })
 
+  it("las líneas de la salida de una escucha son sus eventos; el contador del stream deja de sumar", () => {
+    const tracker = new BackgroundTasks({ store: new MemoryStore(), now: ticking() })
+    const start = { type: "bg_started" as const, taskId: "m1", runId: "r", toolUseId: "u1", taskType: "local_bash", description: "logs", isBackgrounded: true, ambient: false, claudeSessionId: "c1" }
+    tracker.started("s1", start, { runtimeStartedAt: 1, taskSessionId: "boot", call: { name: "Monitor", input: { command: "tail -f x" } } })
+    // Sin salida leída todavía, vale lo que dice el stream.
+    tracker.event("s1", "m1")
+    assert.equal(tracker.view("s1", { runtimeStartedAt: 1 })[0]!.eventCount, 1)
+    assert.equal(tracker.monitorsToScan("s1", 0).length, 1)
+    assert.equal(tracker.scanned("s1", "m1", { lines: 5, next: 40, mtimeMs: 123_000 }), true)
+    let [m] = tracker.view("s1", { runtimeStartedAt: 1 })
+    assert.equal(m!.eventCount, 5)
+    assert.equal(m!.lastEventAt, 123_000)
+    tracker.event("s1", "m1")
+    assert.equal(tracker.view("s1", { runtimeStartedAt: 1 })[0]!.eventCount, 5, "no se cuenta dos veces")
+    assert.equal(tracker.scanned("s1", "m1", { lines: 2, next: 60, mtimeMs: 150_000 }), true)
+    ;[m] = tracker.view("s1", { runtimeStartedAt: 1 })
+    assert.equal(m!.eventCount, 7)
+    assert.equal(tracker.scanned("s1", "m1", { lines: 0, next: 60, mtimeMs: 150_000 }), false)
+    assert.equal(tracker.scanned("s1", "m1", null), false)
+    // Las terminadas ya no se miran.
+    tracker.ended("s1", { type: "bg_ended", taskId: "m1", toolUseId: null, status: "completed", summary: null, outputFile: null })
+    assert.equal(tracker.monitorsToScan("s1", 0).length, 0)
+  })
+
   it("exitCodeOf lee el código del resumen", () => {
     assert.equal(exitCodeOf('Background command "x" completed (exit code 0)'), 0)
     assert.equal(exitCodeOf('Background command "x" failed with exit code 127'), 127)
