@@ -1365,3 +1365,26 @@ export interface AppSuggestion extends AppInput {
   /** De dónde salió (ej. "package.json: dev"). */
   source: string
 }
+
+/** Un `.env` del proyecto (ver env-files.ts). El contenido solo viaja por las rutas de /env-files, nunca en el snapshot. */
+export interface EnvFile {
+  /** Ruta relativa a la carpeta del proyecto, con "/" (ej. "server/.env.local"). Es su id. */
+  path: string
+  size: number
+  mtimeMs: number
+  /** Cuántas variables tiene (líneas KEY=… o export KEY=…, sin comentarios). */
+  keys: number
+  /** Es una plantilla (.env.example, .env.sample, .env.template, .env.dist): suele ir en git y sin secretos. */
+  template: boolean
+  /** Está en git (git ls-files): lo que se guarde se commitea. */
+  tracked: boolean
+  /** Más grande que el tope: se lista pero no se abre. */
+  tooLarge: boolean
+}
+
+export interface EnvFileContent {
+  path: string
+  text: string
+  mtimeMs: number
+  hash: string
+}

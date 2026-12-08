@@ -13,6 +13,7 @@ import type { Compaction, CompactionSelection } from "./compaction.ts"
 import { listLiveSessions, listTranscripts } from "./claude/local.ts"
 import { defaultSettings, type Db } from "./db.ts"
 import { projectFolder, type Editor } from "./editor.ts"
+import { createEnvFile, EnvFileError, listEnvFiles, readEnvFile, writeEnvFile } from "./env-files.ts"
 import { PathResolver } from "./file-refs.ts"
 import type { Hub } from "./hub.ts"
 import type { Afk } from "./afk.ts"
@@ -143,6 +144,32 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
     reply.header("cache-control", "no-store")
     return guard(reply, () => ({ secret: environments.secret(req.params.id) }))
   })
+
+  // ------------------------------------------------------------------ .env del proyecto (secretos: solo local, ver env-files.ts)
+
+  /** Como `guard`, pero con el código HTTP de cada fallo y sin copiar mensajes ajenos (un error de fs no lleva rutas absolutas ni texto). */
+  const envGuard = async (reply: FastifyReply, id: string, fn: (root: string) => unknown | Promise<unknown>) => {
+    try {
+      const p = db.getProject(id)
+      if (!p || p.archivedAt) throw new EnvFileError(404, "El proyecto no existe")
+      return reply.send(await fn(p.repoPath))
+    } catch (err) {
+      if (err instanceof EnvFileError) return reply.code(err.status).send({ error: err.message, ...(err.code ? { code: err.code } : {}) })
+      return reply.code(500).send({ error: "No se pudo completar la operación" })
+    }
+  }
+  app.get<{ Params: { id: string } }>("/api/projects/:id/env-files", (req, reply) =>
+    envGuard(reply, req.params.id, async (root) => ({ files: await listEnvFiles(root) }))
+  )
+  app.get<{ Params: { id: string }; Querystring: { path?: string } }>("/api/projects/:id/env-files/content", (req, reply) =>
+    envGuard(reply, req.params.id, (root) => readEnvFile(root, req.query.path))
+  )
+  app.put<{ Params: { id: string }; Body: { path?: unknown; text?: unknown; baseHash?: unknown } }>("/api/projects/:id/env-files/content", (req, reply) =>
+    envGuard(reply, req.params.id, (root) => writeEnvFile(root, req.body?.path, req.body?.text, req.body?.baseHash))
+  )
+  app.post<{ Params: { id: string }; Body: { path?: unknown; from?: unknown } }>("/api/projects/:id/env-files", (req, reply) =>
+    envGuard(reply, req.params.id, (root) => createEnvFile(root, req.body?.path, req.body?.from))
+  )
 
   // ------------------------------------------------------------------ apps (TRAY)
 
