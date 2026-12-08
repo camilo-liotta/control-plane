@@ -186,6 +186,10 @@ export interface Session {
   external: ExternalSession | null
   /** Lo que programó para más tarde (crons, wakeups de /loop, rutinas): lo activo y lo reciente. */
   scheduled: ScheduledItem[]
+  /** Lo que dejó corriendo en segundo plano (comandos con run_in_background, Monitor): lo activo y lo reciente (24 h). Sin subagentes, que van aparte. */
+  backgroundTasks: BackgroundTask[]
+  /** Cuántas de `backgroundTasks` siguen corriendo (para el indicador). */
+  backgroundRunning: number
   /** Sin uso: la cuenta (o, en un límite de un modelo, esta sesión) está frenada hasta que se renueve. null = anda. */
   limited: SessionLimit | null
   /** Claude Code perdió el login de la cuenta mientras esta sesión trabajaba (ver login-watch.ts). null = anda. */
@@ -368,6 +372,54 @@ export interface ScheduledItem {
   paused: boolean
   /** Se le pidió a la sesión que la cancele (desde el panel) y todavía no lo hizo. */
   cancelRequest: CancelRequest | null
+}
+
+/**
+ * Una tarea que la sesión dejó corriendo en segundo plano y no es un subagente: un comando (`Bash` con
+ * `run_in_background`) o un `Monitor` (corre un comando y le pasa a la sesión cada línea como evento).
+ * Su salida está en un archivo que solo conoce el server (`GET /api/sessions/:id/background/:taskId/output`).
+ */
+export interface BackgroundTask {
+  /** El task_id de Claude Code. */
+  id: string
+  kind: "shell" | "monitor" | "other"
+  description: string
+  /** El comando, recortado y sin secretos conocidos. null si no se vio (la tarea no salió de una llamada que se guardó). */
+  command: string | null
+  toolUseId: string | null
+  startedAt: number
+  endedAt: number | null
+  /**
+   * running: corre · completed / failed: terminó (con su exitCode) · killed: la cortaron (a mano, por timeout o con la sesión) ·
+   * lost: la sesión se detuvo o se reinició sin que llegara el aviso final y no se sabe qué pasó.
+   */
+  status: "running" | "completed" | "failed" | "killed" | "lost"
+  exitCode: number | null
+  /** El resumen con el que Claude Code dio por terminada la tarea. */
+  summary: string | null
+  /** Monitor: cuántos eventos (líneas de salida) le pasó a la sesión y cuándo fue el último. */
+  eventCount: number
+  lastEventAt: number | null
+  /** Se pidió cortarla desde el dashboard y todavía no llegó el aviso (null si no). */
+  stopRequestedAt: number | null
+  /** Tiene (o puede tener) salida para ver. */
+  hasOutput: boolean
+}
+
+/** Lo que devuelve `GET /api/sessions/:id/background/:taskId/output`. */
+export interface BackgroundOutput {
+  /** Texto nuevo, sin secretos conocidos. Con `reset` reemplaza lo que se tenía. */
+  text: string
+  /** Desde dónde seguir (se manda de vuelta como `?offset=`). */
+  offset: number
+  /** Tamaño del archivo ahora. */
+  size: number
+  /** Había más atrás del tramo que se devolvió (la cola, al empezar) o se salteó una parte. */
+  truncated: boolean
+  /** El archivo se achicó o cambió: lo que había que se descarte y arranque con `text`. */
+  reset: boolean
+  /** La tarea ya terminó y se leyó todo: no hace falta seguir preguntando. */
+  done: boolean
 }
 
 export interface TurnProgress {

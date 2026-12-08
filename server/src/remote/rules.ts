@@ -75,6 +75,7 @@ const RULES: Readonly<Record<string, Rule>> = {
   // ---- control
   "POST /api/sessions/:id/start": { limit: "control", needs: "control", keys: NONE },
   "POST /api/sessions/:id/stop": { limit: "control", needs: "control", keys: NONE },
+  "POST /api/sessions/:id/background/:taskId/stop": { limit: "control", needs: "control", keys: NONE },
   // Los mismos valores que acepta el AFK local; el resto de la validación (fecha futura, monto mayor que 0) es la de siempre.
   "POST /api/projects/:id/afk": { limit: "control", needs: "control", keys: { until: finiteOrNull, budgetUsd: finiteOrNull } },
   "POST /api/drafts/:id/plan/resume": { limit: "control", needs: "control", keys: { mode: (v) => v === "retry" || v === "next" } },

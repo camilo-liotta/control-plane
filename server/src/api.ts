@@ -556,6 +556,29 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
     })
   )
 
+  // Tareas en segundo plano de la sesión (comandos con run_in_background, Monitor). También viajan en cada sesión, por WS.
+  app.get<{ Params: { id: string } }>("/api/sessions/:id/background", (req, reply) =>
+    guard(reply, () => sessions.backgroundTasksOf(requireSession(req.params.id).id))
+  )
+
+  // La salida de una de ellas: la cola (sin offset) o lo nuevo desde `offset`. La ruta del archivo la sabe el server, no llega de la web.
+  app.get<{ Params: { id: string; taskId: string }; Querystring: { offset?: string } }>("/api/sessions/:id/background/:taskId/output", (req, reply) =>
+    guard(reply, () => {
+      const s = requireSession(req.params.id)
+      const raw = req.query.offset
+      const offset = raw === undefined || raw === "" ? null : Number(raw)
+      if (offset !== null && (!Number.isSafeInteger(offset) || offset < 0)) throw new Error("offset inválido")
+      const out = sessions.backgroundOutput(s.id, req.params.taskId, offset)
+      if (!out) throw new Error("No hay salida para esa tarea (el archivo no está o no se puede leer)")
+      return out
+    })
+  )
+
+  // Cortar una (stop_task de Claude Code). Devuelve la tarea como queda; el final real llega por el aviso de Claude Code.
+  app.post<{ Params: { id: string; taskId: string } }>("/api/sessions/:id/background/:taskId/stop", (req, reply) =>
+    guard(reply, () => sessions.stopBackgroundTask(requireSession(req.params.id).id, req.params.taskId))
+  )
+
   // Lo programado por todas las sesiones del proyecto (también viaja en cada sesión, por WS).
   app.get<{ Params: { id: string } }>("/api/projects/:id/scheduled", (req, reply) =>
     guard(reply, () => {

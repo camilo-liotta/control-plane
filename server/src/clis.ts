@@ -529,6 +529,8 @@ export function scrubSecrets(text: string): string {
     .replace(/\b(AKIA|ASIA)[A-Z0-9]{16}\b/g, "$1•••")
     // Claude Code: tokens de OAuth o de API (sk-ant-oat01-…, sk-ant-ort01-…, sk-ant-api03-…).
     .replace(/\bsk-ant-[A-Za-z0-9_-]{6,}/g, "sk-ant-•••")
+    .replace(/\bxox[abprs]-[A-Za-z0-9-]{10,}/g, "xox•-•••")
+    .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(-----END [A-Z ]*PRIVATE KEY-----|$)/g, "-----BEGIN PRIVATE KEY----- •••")
 }
 
 /** El comando de instalación para esta máquina, y si el dashboard lo puede correr (sin sudo). */

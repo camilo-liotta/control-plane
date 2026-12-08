@@ -50,6 +50,35 @@ export type Action =
     }
   | { type: "subagent_progress"; taskId: string; toolUseId: string | null; activity: string | null; usage: SubagentUsage | null }
   | { type: "subagent_end"; taskId: string; toolUseId: string | null; status: "completed" | "failed" | "killed"; summary: string | null; usage: SubagentUsage | null }
+  /**
+   * Tareas en segundo plano que no son subagentes (Bash con run_in_background, Monitor, ...). `started` cuando Claude Code las
+   * registra (isBackgrounded false: corre en primer plano, todavía no cuenta); `updated`, `ended` y `list` son sus avisos de estado;
+   * `event` es una línea que un Monitor le pasó a la sesión.
+   */
+  | {
+      type: "bg_started"
+      taskId: string
+      runId: string | null
+      toolUseId: string | null
+      taskType: string
+      description: string
+      isBackgrounded: boolean
+      /** Tareas de mantenimiento de Claude Code: no se muestran. */
+      ambient: boolean
+      claudeSessionId: string | null
+    }
+  | { type: "bg_updated"; taskId: string; status: "completed" | "failed" | "killed" | null; isBackgrounded: boolean | null }
+  | {
+      type: "bg_ended"
+      taskId: string
+      toolUseId: string | null
+      status: "completed" | "failed" | "killed"
+      summary: string | null
+      outputFile: string | null
+    }
+  /** Las tareas que Claude Code tiene corriendo en segundo plano ahora (las que no están en la lista ya no corren). */
+  | { type: "bg_list"; tasks: { taskId: string; taskType: string; description: string }[] }
+  | { type: "bg_event"; taskId: string; text: string }
   /** El resumen con el que sigue la conversación después de compactar. */
   | { type: "compact_summary"; text: string }
   | { type: "compact_failed"; reason: string }
@@ -57,6 +86,9 @@ export type Action =
   | { type: "stream_chars"; messageId: string; chars: number }
   | { type: "message_tokens"; messageId: string; outputTokens: number }
   | { type: "thinking_estimate"; delta: number }
+
+/** Un evento de Monitor que Claude Code le pasa a la sesión: <task-notification><task-id>…</task-id><summary>Monitor event: …</summary><event>línea</event>… */
+const MONITOR_EVENT = /<task-notification>\s*<task-id>([^<\s]+)<\/task-id>\s*<summary>Monitor event\b[^<]*<\/summary>\s*<event>([\s\S]*?)<\/event>/
 
 const TOOL_RESULT_MAX = 12_000
 const TOOL_INPUT_MAX = 24_000
@@ -415,7 +447,11 @@ export class StreamNormalizer {
           },
         ]
       }
-      if (origin?.kind === "task-notification" || origin?.kind === "channel") return []
+      if (origin?.kind === "task-notification") {
+        const ev = MONITOR_EVENT.exec(textOf(content))
+        return ev ? [{ type: "bg_event", taskId: ev[1]!, text: oneLine(ev[2]!, 300) }] : []
+      }
+      if (origin?.kind === "channel") return []
       const uuid = typeof msg.uuid === "string" ? msg.uuid : ""
       if (uuid && this.isOwnMessage(uuid)) return []
       const text = textOf(content)
@@ -596,8 +632,34 @@ export class StreamNormalizer {
             },
           ]
         }
-        if (msg.owned_by_subagent) return []
-        return typeof msg.description === "string" ? [{ type: "activity", text: oneLine(msg.description, 120) }] : []
+        const actions: Action[] = []
+        if (msg.task_type !== "local_agent" && typeof msg.task_id === "string") {
+          actions.push({
+            type: "bg_started",
+            taskId: msg.task_id,
+            runId: typeof msg.run_id === "string" ? msg.run_id : null,
+            toolUseId: typeof msg.tool_use_id === "string" ? msg.tool_use_id : null,
+            taskType: typeof msg.task_type === "string" ? msg.task_type : "",
+            description: String(msg.description ?? ""),
+            isBackgrounded: msg.is_backgrounded === true,
+            ambient: msg.ambient === true || msg.skip_transcript === true,
+            claudeSessionId: typeof msg.session_id === "string" ? msg.session_id : null,
+          })
+        }
+        if (msg.owned_by_subagent) return actions
+        if (typeof msg.description === "string") actions.push({ type: "activity", text: oneLine(msg.description, 120) })
+        return actions
+      }
+      case "background_tasks_changed": {
+        const tasks = Array.isArray(msg.tasks) ? (msg.tasks as Record<string, unknown>[]) : []
+        return [
+          {
+            type: "bg_list",
+            tasks: tasks
+              .filter((t) => typeof t.task_id === "string" && t.task_type !== "local_agent")
+              .map((t) => ({ taskId: String(t.task_id), taskType: String(t.task_type ?? ""), description: String(t.description ?? "") })),
+          },
+        ]
       }
       case "task_progress":
         return [
@@ -610,20 +672,23 @@ export class StreamNormalizer {
           },
         ]
       case "task_updated": {
-        const patch = (msg.patch ?? {}) as { status?: string; error?: string }
-        if (patch.status === "completed" || patch.status === "failed" || patch.status === "killed") {
-          return [
-            {
-              type: "subagent_end",
-              taskId: String(msg.task_id ?? ""),
-              toolUseId: null,
-              status: patch.status,
-              summary: patch.error ? oneLine(patch.error, 300) : null,
-              usage: null,
-            },
-          ]
+        const patch = (msg.patch ?? {}) as { status?: string; error?: string; is_backgrounded?: boolean }
+        const actions: Action[] = []
+        const ended = patch.status === "completed" || patch.status === "failed" || patch.status === "killed" ? patch.status : null
+        if (ended) {
+          actions.push({
+            type: "subagent_end",
+            taskId: String(msg.task_id ?? ""),
+            toolUseId: null,
+            status: ended,
+            summary: patch.error ? oneLine(patch.error, 300) : null,
+            usage: null,
+          })
         }
-        return []
+        if ((ended || patch.is_backgrounded === true) && typeof msg.task_id === "string") {
+          actions.push({ type: "bg_updated", taskId: msg.task_id, status: ended, isBackgrounded: patch.is_backgrounded === true ? true : null })
+        }
+        return actions
       }
       case "task_notification": {
         const status = msg.status === "failed" ? "failed" : msg.status === "stopped" ? "killed" : "completed"
@@ -637,6 +702,16 @@ export class StreamNormalizer {
             usage: usageOf(msg.usage),
           },
         ]
+        if (typeof msg.task_id === "string") {
+          actions.push({
+            type: "bg_ended",
+            taskId: msg.task_id,
+            toolUseId: typeof msg.tool_use_id === "string" ? msg.tool_use_id : null,
+            status,
+            summary: typeof msg.summary === "string" ? oneLine(msg.summary, 300) : null,
+            outputFile: typeof msg.output_file === "string" && msg.output_file ? msg.output_file : null,
+          })
+        }
         if (typeof msg.summary === "string" && !msg.owned_by_subagent) actions.push({ type: "activity", text: oneLine(msg.summary, 120) })
         return actions
       }

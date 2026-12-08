@@ -17,6 +17,8 @@ import { ClaudeProcess, type CliMessage, type ExitInfo } from "./claude/process.
 import type { AttachmentRecord, Db, SessionRecord } from "./db.ts"
 import type { Hub } from "./hub.ts"
 import type {
+  BackgroundOutput,
+  BackgroundTask,
   ContextUsage,
   ExternalSession,
   Meta,
@@ -41,6 +43,8 @@ import { version } from "./config.ts"
 import { fingerprintNotice, sectionHashes, type Fingerprint } from "./fingerprint.ts"
 import { withSubagents } from "./prompts.ts"
 import type { LiveSession } from "./restart.ts"
+import { BackgroundTasks, type BackgroundCall } from "./background.ts"
+import { readOutput, resolveOutputFile } from "./background-output.ts"
 import { Schedules, SCHEDULE_TOOLS } from "./schedule.ts"
 import { cancelMessage, cancelState } from "./shared/cancel-scheduled.ts"
 import { clampJson, errorMessage, now, oneLine, plainText, shortId, token, uuid } from "./util.ts"
@@ -114,6 +118,10 @@ interface Runtime {
   noticed: boolean
   /** Lo que el CLI marcó como rechazado (sin uso) en el turno en curso: da el reloj del límite y es señal aunque el texto no se reconozca. */
   rejected: RejectedWindow | null
+  /** Llamadas Bash y Monitor vistas (para saber qué comando lanzó cada tarea en segundo plano), por id del tool_use. */
+  bgCalls: Map<string, BackgroundCall>
+  /** El id de conversación con el que habló el proceso por primera vez: Claude Code deja la salida de sus tareas bajo ese id aunque un /clear cambie el del stream. */
+  bootSessionId: string | null
 }
 
 interface TurnInput {
@@ -235,6 +243,9 @@ export class SessionManager extends EventEmitter<{
   private lastTexts = new Map<string, string | null>()
   /** Lo que programó cada sesión (crons, wakeups de /loop), armado de sus eventos. */
   private schedules: Schedules
+  /** Lo que dejó corriendo cada sesión en segundo plano (comandos, Monitor), armado del stream y guardado en la base. */
+  private background: BackgroundTasks
+  private bgBroadcast = new Map<string, NodeJS.Timeout>()
   /** Últimos comandos conocidos por sesión (sirven aunque esté detenida) y los de cada cuenta. */
   private commands = new Map<string, SlashCommand[]>()
   private accountCommands = new Map<string, SlashCommand[]>()
@@ -280,6 +291,17 @@ export class SessionManager extends EventEmitter<{
     this.meta = opts.meta
     const db = opts.db
     this.schedules = new Schedules({ load: (id) => db.listScheduleEvents(id, SCHEDULE_TOOLS) })
+    this.background = new BackgroundTasks({
+      store: {
+        load: (id) => db.loadBackgroundTasks(id),
+        save: (id, rec) => db.saveBackgroundTask(id, rec),
+        markLost: (id, at) => db.markBackgroundLost(id, at),
+        prune: (before) => db.pruneBackgroundTasks(before),
+      },
+    })
+    // Si el server se cortó, los procesos de las sesiones y lo que dejaron corriendo no siguen: no se sabe cómo terminó.
+    db.markBackgroundLost(null, now())
+    this.background.prune()
     // Si el server se cortó, ninguna sesión sigue viva: arrancan como detenidas.
     for (const s of db.listSessions()) {
       if (s.status !== "stopped") db.updateSession(s.id, { status: "stopped" })
@@ -323,10 +345,27 @@ export class SessionManager extends EventEmitter<{
         running: Boolean(rt && !rt.proc.exited),
         runtimeStartedAt: rt && !rt.proc.exited ? rt.startedAt : null,
       }),
+      ...this.backgroundView(rec.id, rt),
       limited: this.limits?.sessionView(rec) ?? null,
       loginLost: this.logins?.sessionView(rec) ?? null,
       held: this.limits?.heldFor(rec.id) ?? [],
     }
+  }
+
+  private backgroundView(id: string, rt: Runtime | undefined): { backgroundTasks: BackgroundTask[]; backgroundRunning: number } {
+    const backgroundTasks = this.background.view(id, rt && !rt.proc.exited ? { runtimeStartedAt: rt.startedAt } : null)
+    return { backgroundTasks, backgroundRunning: backgroundTasks.filter((t) => t.status === "running").length }
+  }
+
+  /** Avisa a la web que cambió algo de las tareas en segundo plano (juntando los avisos seguidos: un Monitor puede mandar muchos). */
+  private touchBackground(id: string) {
+    if (this.closing || this.bgBroadcast.has(id)) return
+    const t = setTimeout(() => {
+      this.bgBroadcast.delete(id)
+      this.broadcastSession(id)
+    }, 250)
+    t.unref()
+    this.bgBroadcast.set(id, t)
   }
 
   /** Con qué cuenta de Claude Code corre la sesión (la de su proyecto). */
@@ -680,6 +719,8 @@ export class SessionManager extends EventEmitter<{
       fingerprint,
       noticed: false,
       rejected: null,
+      bgCalls: new Map(),
+      bootSessionId: null,
     }
     this.runtimes.set(rec.id, rt)
     this.stoppedDetail.delete(rec.id)
@@ -763,6 +804,7 @@ export class SessionManager extends EventEmitter<{
 
   private onMessage(id: string, rt: Runtime, msg: CliMessage) {
     if (this.runtimes.get(id) !== rt) return
+    if (rt.bootSessionId === null && typeof msg.session_id === "string" && msg.session_id) rt.bootSessionId = msg.session_id
     if (rt.resetFrom && typeof msg.session_id === "string" && msg.session_id && msg.session_id !== rt.resetFrom) {
       rt.resetFrom = null
       this.db.updateSession(id, { claudeSessionId: msg.session_id, startedOnce: true })
@@ -793,6 +835,10 @@ export class SessionManager extends EventEmitter<{
           if (event.kind === "tool_result" && this.hiddenResults.delete(event.toolUseId)) {
             event.content = HIDDEN_RESULT
             delete event.structured
+          }
+          if (event.kind === "tool_use" && (event.name === "Bash" || event.name === "Monitor") && !event.parent) {
+            if (rt.bgCalls.size >= 200) rt.bgCalls.delete(rt.bgCalls.keys().next().value!)
+            rt.bgCalls.set(event.id, { name: event.name, input: (event.input ?? {}) as Record<string, unknown> })
           }
           if (event.kind === "tool_use" && AGENT_TOOLS.has(event.name)) {
             rt.agentCalls.set(event.id, { input: (event.input ?? {}) as Record<string, unknown>, parent: event.parent })
@@ -879,6 +925,24 @@ export class SessionManager extends EventEmitter<{
           this.broadcastSession(id)
           break
         }
+        case "bg_started": {
+          const call = action.toolUseId ? rt.bgCalls.get(action.toolUseId) : undefined
+          if (action.toolUseId) rt.bgCalls.delete(action.toolUseId)
+          if (this.background.started(id, action, { runtimeStartedAt: rt.startedAt, taskSessionId: rt.bootSessionId, call })) this.touchBackground(id)
+          break
+        }
+        case "bg_updated":
+          if (this.background.updated(id, action)) this.touchBackground(id)
+          break
+        case "bg_ended":
+          if (this.background.ended(id, action)) this.touchBackground(id)
+          break
+        case "bg_list":
+          if (this.background.list(id, action, { runtimeStartedAt: rt.startedAt, taskSessionId: rt.bootSessionId })) this.touchBackground(id)
+          break
+        case "bg_event":
+          if (this.background.event(id, action.taskId)) this.touchBackground(id)
+          break
         case "status":
           rt.cliState = action.state
           if (action.state === "running" && !rt.turn) this.startTurn(id, rt)
@@ -1100,6 +1164,8 @@ export class SessionManager extends EventEmitter<{
     // Sin proceso no hace falta lo que leía (los tokens); un relanzamiento lo vuelve a escribir.
     this.dropRunFiles(id)
     for (const requestId of [...rt.pendingControl.keys()]) this.cancelControl(rt, requestId)
+    // Lo que dejó corriendo en segundo plano muere con el proceso.
+    this.background.runtimeEnded(id)
     // Los subagentes mueren con su sesión.
     for (const sub of rt.subagents.values()) {
       if (sub.status !== "running") continue
@@ -1331,6 +1397,47 @@ export class SessionManager extends EventEmitter<{
     await rt.proc.request("interrupt", {}, 15_000)
   }
 
+  /**
+   * Corta una tarea en segundo plano con el pedido de control `stop_task` de Claude Code (no interrumpe el turno: es lo
+   * mismo que hacer Ctrl+X en su panel de tareas). El final real llega después por el aviso `task_notification`.
+   * Si el proceso de la sesión no está vivo, no hay nada que cortar: no se toca ningún proceso.
+   */
+  async stopBackgroundTask(id: string, taskId: string): Promise<BackgroundTask> {
+    const rec = this.background.get(id, taskId)
+    if (!rec) throw new Error("Esa tarea no existe")
+    const rt = this.runtimes.get(id)
+    const alive = Boolean(rt && !rt.proc.exited)
+    if (rec.status === "completed" || rec.status === "failed" || rec.status === "killed") throw new Error("La tarea ya terminó")
+    if (rec.status !== "running" || !alive || rec.runtimeStartedAt !== rt!.startedAt) {
+      throw new Error("La sesión no está corriendo: la tarea se perdió con su proceso y no hay nada que cortar")
+    }
+    // Claude Code contesta "ok" aunque no exista la tarea: solo se manda cuando sabemos que está corriendo en este proceso.
+    await rt!.proc.request("stop_task", { task_id: taskId }, 10_000)
+    this.background.stopRequested(id, taskId)
+    this.broadcastSession(id)
+    return this.backgroundView(id, this.runtimes.get(id)).backgroundTasks.find((t) => t.id === taskId)!
+  }
+
+  backgroundTasksOf(id: string): BackgroundTask[] {
+    return this.backgroundView(id, this.runtimes.get(id)).backgroundTasks
+  }
+
+  /**
+   * La salida de una tarea en segundo plano de esta sesión: la cola (sin `offset`) o lo que se agregó desde `offset`.
+   * Lee solo el archivo que Claude Code registró para esa tarea (ver background-output.ts); null si no se encuentra.
+   */
+  backgroundOutput(id: string, taskId: string, offset: number | null): BackgroundOutput | null {
+    const rec = this.background.get(id, taskId)
+    const session = this.db.getSession(id)
+    if (!rec || !session) throw new Error("Esa tarea no existe")
+    const file = resolveOutputFile({ id: rec.id, claudeSessionIds: rec.claudeSessionIds, outputFile: rec.outputFile, cwd: session.cwd })
+    if (!file) return null
+    this.background.rememberOutput(id, taskId, file)
+    const rt = this.runtimes.get(id)
+    const running = rec.status === "running" && Boolean(rt && !rt.proc.exited && rt.startedAt === rec.runtimeStartedAt)
+    return readOutput(file, { offset, running })
+  }
+
   /** Con el primer total que informa el proceso se sabe si restauró lo anterior: si es menor, no lo hizo. */
   private decideRestored(rt: Runtime, usd: number, tokens: TokenUsage | null) {
     if (rt.restored.applies !== null) return
@@ -1558,11 +1665,16 @@ export class SessionManager extends EventEmitter<{
       this.lastTexts.delete(id)
       this.commands.delete(id)
       this.external.delete(id)
+      this.background.forget(id)
+      clearTimeout(this.bgBroadcast.get(id))
+      this.bgBroadcast.delete(id)
     }
   }
 
   async shutdown() {
     this.closing = true
+    for (const t of this.bgBroadcast.values()) clearTimeout(t)
+    this.bgBroadcast.clear()
     for (const t of this.usageSaves.values()) clearTimeout(t)
     for (const accountId of this.usageSaves.keys()) this.saveUsage(accountId)
     this.usageSaves.clear()

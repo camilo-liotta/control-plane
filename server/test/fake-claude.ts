@@ -15,6 +15,11 @@ import path from "node:path"
  *   "MCP <herramienta> <json>" llama esa herramienta de control-plane por el MCP de la sesión (la URL sale de --mcp-config);
  *   "SENDMSG <a quién>" hace un SendMessage pasando por el hook PreToolUse de --settings, como Claude Code (y muestra si lo frenó);
  *   "SUBAGENTE" cierra el turno con un subagente en segundo plano que sigue andando;
+ *   "BG shell <descripción>|<comando>" y "BG monitor <descripción>|<comando>" dejan una tarea en segundo plano (un Bash con run_in_background
+ *   o un Monitor) con los mismos avisos que el de verdad, y su salida en <tmp>/claude-<uid>/<cwd>/<sesión>/tasks/<id>.output;
+ *   "BGLINE <n> <texto>" agrega una línea a la salida de la tarea n (1, 2, …; si es un Monitor, además se la pasa a la sesión como evento);
+ *   "BGEND <n> <código>" la termina por su cuenta; un pedido stop_task la corta (como el de verdad, contesta "ok" aunque no exista).
+ *   Con FAKE_LOG_CONTROL=<archivo> anota cada control_request que recibe;
  * - como el de verdad, --resume de una conversación sin transcript sale con "No conversation found";
  * - con FAKE_LOG_INPUT=<archivo> anota cada mensaje de usuario que recibe;
  * - con FALLA1 en el --name, el primer arranque sale con error (los siguientes andan);
@@ -120,9 +125,26 @@ const result = (extra) => {
 }
 const say = (text) => out({ type: "assistant", message: { id: "m" + Math.random(), role: "assistant", content: [{ type: "text", text }] }, parent_tool_use_id: null })
 process.on("SIGTERM", () => { save(); process.exit(0) })
+// Tareas en segundo plano (BG): como Claude Code, avisan con task_started / task_updated / task_notification / background_tasks_changed.
+const bg = []
+const bgDir = () => path.join(process.env.TMPDIR ?? "/tmp", "claude-" + process.getuid(), process.cwd().replace(/[^A-Za-z0-9]/g, "-"), sid, "tasks")
+const bgList = () => out({ type: "system", subtype: "background_tasks_changed", tasks: bg.filter((x) => x.status === "running").map((x) => ({ task_id: x.id, run_id: x.runId, task_type: "local_bash", description: x.description })) })
+const bgFinish = (t, patchStatus, status, summary) => {
+  t.status = patchStatus
+  fs.appendFileSync(t.file, "\n[exited with code " + (patchStatus === "completed" ? 0 : patchStatus === "failed" ? t.code : 143) + "]\n")
+  out({ type: "system", subtype: "task_updated", task_id: t.id, run_id: t.runId, patch: { status: patchStatus, end_time: Date.now() } })
+  out({ type: "system", subtype: "task_notification", task_id: t.id, run_id: t.runId, tool_use_id: t.toolUseId, status, output_file: t.file, summary })
+  bgList()
+  out({ type: "user", message: { role: "user", content: "<task-notification>\n<task-id>" + t.id + "</task-id>\n<status>" + patchStatus + "</status>\n</task-notification>" }, isReplay: true, origin: { kind: "task-notification", producer: "session-task", runId: t.runId }, uuid: "n-" + Math.random().toString(36).slice(2) })
+}
 for await (const line of readline.createInterface({ input: process.stdin })) {
   const msg = JSON.parse(line)
   if (msg.type === "control_request") {
+    if (process.env.FAKE_LOG_CONTROL) fs.appendFileSync(process.env.FAKE_LOG_CONTROL, JSON.stringify(msg) + "\n")
+    if (msg.request?.subtype === "stop_task") {
+      const t = bg.find((x) => x.id === msg.request.task_id && x.status === "running")
+      if (t) bgFinish(t, "killed", "stopped", 'Task "' + t.description + '" was stopped by the user or by the app connected to this session')
+    }
     out({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: {} } })
     continue
   }
@@ -270,6 +292,41 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
     const exists = fs.existsSync(path.join(procs, encodeURIComponent(final)))
     tool("SendMessage", { ...input, to: final }, denied ? verdict.permissionDecisionReason : exists ? "Message sent to " + final + "." : "No agent is named '" + final + "' exactly.")
     say(denied ? "BLOQUEADO: " + verdict.permissionDecisionReason : exists ? "ENVIADO a " + final : "NO LLEGÓ: no hay un proceso llamado " + final)
+    result({})
+    continue
+  }
+  if (text.startsWith("BG ")) {
+    const [kind, ...restBg] = text.slice(3).split(" ")
+    const [description, command] = restBg.join(" ").split("|")
+    const id = "b" + Math.random().toString(36).slice(2, 10)
+    const toolUseId = "toolu_" + Math.random().toString(36).slice(2, 10)
+    const runId = "run-" + id
+    fs.mkdirSync(bgDir(), { recursive: true })
+    const file = path.join(bgDir(), id + ".output")
+    fs.writeFileSync(file, "")
+    const t = { id, file, description, runId, toolUseId, status: "running", monitor: kind === "monitor" }
+    bg.push(t)
+    out({ type: "assistant", message: { id: "m" + Math.random(), role: "assistant", content: [{ type: "tool_use", id: toolUseId, name: t.monitor ? "Monitor" : "Bash", input: t.monitor ? { command, description, timeout_ms: 60000 } : { command, description, run_in_background: true } }] }, parent_tool_use_id: null })
+    bgList()
+    out({ type: "system", subtype: "task_started", task_id: id, run_id: runId, tool_use_id: toolUseId, description, is_backgrounded: true, task_type: "local_bash" })
+    out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: toolUseId, content: t.monitor ? "Monitor started (task " + id + ", expires in 1m unless the source ends first)." : "Command running in background with ID: " + id + ". Output is being written to: " + file + ". You will be notified when it completes." }] }, parent_tool_use_id: null })
+    say("Dejé la tarea " + id)
+    result({})
+    continue
+  }
+  if (text.startsWith("BGLINE ")) {
+    const [n, ...words] = text.slice(7).split(" ")
+    const t = bg[Number(n) - 1]
+    fs.appendFileSync(t.file, words.join(" ") + "\n")
+    if (t.monitor) out({ type: "user", message: { role: "user", content: "<task-notification>\n<task-id>" + t.id + "</task-id>\n<summary>Monitor event: \"" + t.description + "\"</summary>\n<event>" + words.join(" ") + "</event>\n</task-notification>" }, isReplay: true, origin: { kind: "task-notification", producer: "session-task" }, uuid: "e-" + Math.random().toString(36).slice(2) })
+    result({})
+    continue
+  }
+  if (text.startsWith("BGEND ")) {
+    const [n, code] = text.slice(6).split(" ")
+    const t = bg[Number(n) - 1]
+    t.code = Number(code ?? 0)
+    bgFinish(t, t.code ? "failed" : "completed", t.code ? "failed" : "completed", 'Background command "' + t.description + '" ' + (t.code ? "failed with exit code " + t.code : "completed (exit code 0)"))
     result({})
     continue
   }
