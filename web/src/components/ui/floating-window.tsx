@@ -88,10 +88,10 @@ function saveRect(key: string, r: Rect) {
   } catch {}
 }
 
-/** Abajo a la izquierda del área principal (al lado de la barra lateral), que es donde no estorba al chat. */
+/** Abajo a la izquierda del área principal (al lado de la barra lateral), un poco arriba del composer del chat. */
 function defaultRect(size: { w: number; h: number }): Rect {
   const left = document.querySelector('[data-slot="sidebar-inset"]')?.getBoundingClientRect().left ?? 0
-  return { x: left + 12, y: window.innerHeight - size.h - 12, ...size }
+  return { x: left + 12, y: window.innerHeight - size.h - 112, ...size }
 }
 
 export function FloatingWindow({
