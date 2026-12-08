@@ -44,6 +44,7 @@ export function describeBlock(b: LoginNeedState): string {
 }
 
 interface Entry {
+  installed: boolean
   state: CliAuthState
   account: string | null
   at: number
@@ -75,6 +76,7 @@ export class Logins implements LoginHook {
   private timer: NodeJS.Timeout | null = null
   private ticking = false
   private off: () => void
+  private offInstall: () => void
   private disposed = false
   /** Cuándo arrancó esto: una tarea de antes se da por vista aunque no hayamos visto el login caído. */
   private startedAt = now()
@@ -88,12 +90,15 @@ export class Logins implements LoginHook {
     deps.tasks.setLogins(this)
     // Apenas termina un login (de la tarjeta, de una tarea o de Herramientas) se vuelve a mirar lo que esperaba.
     this.off = deps.clis.onLoginDone((job) => void this.afterLogin(job))
+    // Instalaron un CLI (un job o el escaneo de la vista de CLIs): lo que lo esperaba se vuelve a mirar.
+    this.offInstall = deps.clis.onInstalled((ids) => void this.afterInstall(ids))
     this.poke()
   }
 
   dispose() {
     this.disposed = true
     this.off()
+    this.offInstall()
     this.stop()
   }
 
@@ -116,7 +121,8 @@ export class Logins implements LoginHook {
 
   /** El login con su estado ahora (el último que se consultó; sin consulta, "unknown"). */
   stateOf(projectId: string, need: LoginNeed): LoginNeedState {
-    return { cli: need.cli, credential: need.credential, ...this.describe(projectId, need), state: this.states.get(this.keyOf(projectId, need))?.state ?? "unknown" }
+    const e = this.states.get(this.keyOf(projectId, need))
+    return { cli: need.cli, credential: need.credential, ...this.describe(projectId, need), state: e?.state ?? "unknown", installed: e?.installed ?? true }
   }
 
   /** Lo que frena a una propuesta: los logins que no están en "ok". */
@@ -190,12 +196,12 @@ export class Logins implements LoginHook {
       if (need.cli === "claude") {
         const a = this.deps.accounts.forProject(projectId)
         const state = await this.deps.accounts.loginState(a, true)
-        return { state, account: this.deps.accounts.cachedAuth(a.id)?.email ?? null, at: now() }
+        return { state, account: this.deps.accounts.cachedAuth(a.id)?.email ?? null, installed: true, at: now() }
       }
       const r = await this.deps.clis.credential(need.cli, need.credential, true)
-      return { state: r?.credential?.state ?? "unknown", account: r?.credential?.account ?? null, at: now() }
+      return { state: r?.credential?.state ?? "unknown", account: r?.credential?.account ?? null, installed: r?.cli.installed ?? true, at: now() }
     } catch {
-      return { state: "unknown", account: null, at: now() }
+      return { state: "unknown", account: null, installed: true, at: now() }
     }
   }
 
@@ -345,6 +351,8 @@ export class Logins implements LoginHook {
     const out = new Map<string, { projectId: string; need: LoginNeed }>()
     const add = (projectId: string, need: LoginNeed) => {
       const key = this.keyOf(projectId, need)
+      // Un CLI que no está instalado no se consulta: se vuelve a mirar cuando se instale (afterInstall).
+      if (this.states.get(key)?.installed === false) return
       if (!out.has(key)) out.set(key, { projectId, need })
     }
     for (const d of db.listDrafts({ states: ["staged", "ready"] })) for (const b of d.blockedBy) add(d.projectId, { cli: b.cli, credential: b.credential })
@@ -390,6 +398,23 @@ export class Logins implements LoginHook {
     } finally {
       this.ticking = false
     }
+  }
+
+  /** Se instalaron CLIs: se olvida que no lo estaban y se consulta lo que los esperaba. */
+  private async afterInstall(ids: string[]) {
+    if (this.disposed) return
+    const { db, tasks } = this.deps
+    const need: { projectId: string; need: LoginNeed }[] = []
+    for (const d of db.listDrafts({ states: ["staged", "ready"] })) for (const n of d.needsLogin) need.push({ projectId: d.projectId, need: n })
+    for (const r of db.listLoginRequests().filter((x) => x.status === "pending")) need.push({ projectId: r.projectId, need: r.need })
+    for (const t of tasks.list().filter((x) => x.status === "open" && x.cli)) need.push({ projectId: t.projectId, need: { cli: t.cli!.id, credential: t.cli!.credential } })
+    const mine = need.filter((n) => ids.includes(n.need.cli))
+    for (const n of mine) {
+      const key = this.keyOf(n.projectId, n.need)
+      if (this.states.get(key)?.installed === false) this.states.delete(key)
+    }
+    await Promise.all(mine.map((n) => this.check(n.projectId, n.need).catch(() => {})))
+    this.poke()
   }
 
   /** Terminó un login: se mira enseguida lo que esperaba ese CLI (o la cuenta de Claude Code). */

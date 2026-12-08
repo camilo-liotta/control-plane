@@ -605,6 +605,7 @@ export class Clis {
   /** Lo que se está consultando ahora, por CLI: nunca corren dos consultas del mismo a la vez. */
   private inspecting = new Map<string, Promise<CliInfo>>()
   private loginListeners = new Set<(job: CliJob) => void>()
+  private installListeners = new Set<(ids: string[]) => void>()
 
   private readonly opts: { onChange?: () => void; platform?: NodeJS.Platform; catalog?: CliSpec[]; usage?: CliUsage }
 
@@ -672,7 +673,10 @@ export class Clis {
     if (this.scanning) return this.scanning
     this.scanning = Promise.all(this.catalog.map((spec) => this.inspectOnce(spec)))
       .then((list) => {
+        const before = this.cache?.list
         this.cache = { at: now(), list }
+        // Un CLI que no estaba instalado y ahora sí (lo instalaron por afuera): se avisa.
+        if (before) this.notifyInstalled(list.filter((c) => c.installed && before.find((b) => b.id === c.id)?.installed === false).map((c) => c.id))
         return list
       })
       .finally(() => {
@@ -797,6 +801,7 @@ export class Clis {
       this.opts.onChange?.()
       for (const w of rt.waiters.splice(0)) w(job)
       if (kind === "login") for (const fn of [...this.loginListeners]) fn(job)
+      if (kind === "install" && code === 0) this.notifyInstalled([cliId])
     }
     child.on("error", (err) => end(-1, err.message))
     onFinished(child, (code) => end(code))
@@ -828,11 +833,25 @@ export class Clis {
       // Una consulta que ya estaba en curso pudo empezar antes del cambio que se quiere ver (un login): se espera y se hace otra.
       await this.inspecting.get(id)?.catch(() => {})
       const cli = await this.inspectOnce(spec)
-      if (this.cache) this.cache = { ...this.cache, list: this.cache.list.map((c) => (c.id === id ? cli : c)) }
+      if (this.cache) {
+        const was = this.cache.list.find((c) => c.id === id)
+        this.cache = { ...this.cache, list: this.cache.list.map((c) => (c.id === id ? cli : c)) }
+        if (was && !was.installed && cli.installed) this.notifyInstalled([id])
+      }
       return { cli, credential: cli.credentials[index] ?? null }
     }
     const cli = (await this.scan(false)).find((c) => c.id === id)
     return cli ? { cli, credential: cli.credentials[index] ?? null } : null
+  }
+
+  private notifyInstalled(ids: string[]) {
+    if (ids.length) for (const fn of [...this.installListeners]) fn(ids)
+  }
+
+  /** Avisa con los ids de los CLIs que pasaron a estar instalados (un job de instalación, o el escaneo que los vio). */
+  onInstalled(fn: (ids: string[]) => void): () => void {
+    this.installListeners.add(fn)
+    return () => this.installListeners.delete(fn)
   }
 
   /** Avisa cada vez que termina un login (bien o mal), con el job ya cerrado. Devuelve cómo dejar de escuchar. */
