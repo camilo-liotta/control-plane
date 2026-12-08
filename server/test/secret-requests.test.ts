@@ -112,6 +112,15 @@ describe("pedidos de secretos", { skip: isWin && "los comandos van por /bin/sh" 
       assert.ok(sr.list().some((x) => x.id === r.id))
     })
 
+    it("avisa como una tarea nueva, sin claves ni valores: el Ver lleva al chat de quien pidió", async () => {
+      const before = messages.length
+      await make([field("TOKEN_SECRETO", [env(".env")])])
+      const toast = messages.slice(before).find((m) => m.type === "toast") as { title: string; body: string; event: string; sessionId: string; projectId: string } | undefined
+      assert.ok(toast)
+      assert.deepEqual([toast.event, toast.sessionId, toast.projectId, toast.title], ["task", alfa.id, "p1", `${alfa.name} te pide datos`])
+      assert.ok(!JSON.stringify(toast).includes("TOKEN_SECRETO"))
+    })
+
     it("claves: únicas y con [A-Za-z_][A-Za-z0-9_]*", async () => {
       for (const key of ["1ABC", "A-B", "A B", "", "a.b", "A=B", "A\n"]) await assert.rejects(() => make([field(key, [env(".env")])]), /no es válida/, JSON.stringify(key))
       await assert.rejects(() => make([field("A", [env(".env")]), field("A", [env(".env")])]), /repetida/)

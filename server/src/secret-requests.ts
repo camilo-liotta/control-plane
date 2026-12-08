@@ -182,6 +182,8 @@ export class SecretRequests {
       doneAt: null,
     }
     this.deps.db.insertSecretRequest(r)
+    // Avisa como una tarea nueva (toast, sonido y aviso nativo), sin claves ni valores: el "Ver" lleva al chat de quien pidió, donde está la tarjeta.
+    this.deps.hub.broadcast({ type: "toast", level: "info", event: "task", title: `${from.name} te pide datos`, body: r.title, projectId: from.projectId, sessionId: from.id })
     this.emit(r.id)
     return `Pedido ${r.id}: el usuario carga los valores en la tarjeta de tu mensaje y se guardan sin pasar por la conversación. Cuando termine te aviso dónde quedó cada uno. No le pidas los valores en el chat.`
   }

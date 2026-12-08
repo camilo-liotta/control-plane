@@ -166,6 +166,26 @@ export function SessionPage({ projectId, sessionId }: { projectId: string; sessi
     }
   }, [pendingReveal, sessionId, events, setUi])
 
+  // Llegaste con «Cargar» (tareas flotantes o Bandeja): baja hasta la tarjeta del pedido de datos y la resalta. Si todavía no
+  // está dibujada (los mensajes cargan), la sigue buscando un rato.
+  useEffect(() => {
+    if (pendingReveal?.kind !== "secret" || pendingReveal.id !== sessionId || !events) return
+    const target = `secret-request-${pendingReveal.item}`
+    let raf = 0
+    let tries = 0
+    const look = () => {
+      const el = document.getElementById(target)
+      if (el) {
+        stick.current = false
+        reveal(el)
+        setUi({ reveal: null })
+      } else if (++tries < 40) raf = requestAnimationFrame(look)
+      else setUi({ reveal: null })
+    }
+    raf = requestAnimationFrame(look)
+    return () => cancelAnimationFrame(raf)
+  }, [pendingReveal, sessionId, events, setUi])
+
   const onScroll = () => {
     const el = scroller.current
     if (!el) return
