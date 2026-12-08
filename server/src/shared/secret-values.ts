@@ -8,11 +8,11 @@ export function generateSecret(): string {
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "")
 }
 
-/** El valor cumple el `pattern` del campo (se toma anclado a todo el valor); un patrón que no compila no bloquea. */
+/** El valor cumple el `pattern` del campo, igual que en el server: sin anclas implícitas (las pone quien lo pide); un patrón que no compila no bloquea. */
 export function matchesPattern(pattern: string | null, value: string): boolean {
   if (!pattern) return true
   try {
-    return new RegExp(`^(?:${pattern})$`).test(value)
+    return new RegExp(pattern).test(value)
   } catch {
     return true
   }

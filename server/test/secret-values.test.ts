@@ -11,13 +11,12 @@ describe("secret-values", () => {
     assert.equal(Buffer.from(a, "base64url").length, 32)
   })
 
-  it("matchesPattern: ancla todo el valor y tolera patrones rotos", () => {
+  it("matchesPattern: sin anclas implícitas (como el server) y tolera patrones rotos", () => {
     assert.ok(matchesPattern(null, "lo que sea"))
-    assert.ok(matchesPattern("sk_[a-z]+", "sk_abc"))
-    assert.ok(!matchesPattern("sk_[a-z]+", "xsk_abc"))
-    assert.ok(!matchesPattern("sk_[a-z]+", "sk_abc1"))
-    assert.ok(matchesPattern("a|b", "b"))
-    assert.ok(!matchesPattern("a|b", "ab"))
+    assert.ok(matchesPattern("^sk_[a-z]+$", "sk_abc"))
+    assert.ok(!matchesPattern("^sk_[a-z]+$", "xsk_abc"))
+    assert.ok(!matchesPattern("^sk_[a-z]+$", "sk_abc1"))
+    assert.ok(matchesPattern("sk_[a-z]+", "xsk_abc"))
     assert.ok(matchesPattern("([", "cualquiera"))
   })
 })
