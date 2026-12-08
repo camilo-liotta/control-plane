@@ -7,7 +7,7 @@ import { routeIds } from "@/components/shortcuts"
 import { Button } from "@/components/ui/button"
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible"
 import { LoadError } from "@/components/ui/load-error"
-import { SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem } from "@/components/ui/sidebar"
+import { SidebarGroup, SidebarGroupLabel, SidebarMenu, SidebarMenuAction, SidebarMenuButton, SidebarMenuItem, useSidebar } from "@/components/ui/sidebar"
 import { Skeleton } from "@/components/ui/skeleton"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
 import { createEnvFromTemplate, splitEnvPath, useEnvFiles, useEnvWindow } from "@/lib/env-files"
@@ -21,13 +21,18 @@ function EnvFileRow({ projectId, file }: { projectId: string; file: EnvFile }) {
   const open = useEnvWindow((s) => s.open)
   const active = useEnvWindow((s) => s.target?.projectId === projectId && s.target.path === file.path)
   const editor = useOpenInEditor(projectId)
+  // En móvil la barra es un panel encima de la página: se cierra para ver la ventana.
+  const { isMobile, setOpenMobile } = useSidebar()
   const { dir, name } = splitEnvPath(file.path)
   const keys = `${file.keys} ${file.keys === 1 ? "variable" : "variables"}`
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
         isActive={active}
-        onClick={() => open({ projectId, path: file.path })}
+        onClick={() => {
+          open({ projectId, path: file.path })
+          if (isMobile) setOpenMobile(false)
+        }}
         title={`${file.path} · ${keys}${file.tooLarge ? " · muy grande para abrirlo acá" : ""}`}
         className="h-auto items-start gap-2 py-1 pr-8 text-ui"
       >
