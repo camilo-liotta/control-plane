@@ -6,6 +6,7 @@ import type { Session, StoredEvent, TimelineEvent } from "@shared/types"
 
 import { AttachmentList } from "@/components/attachments"
 import { DraftCard } from "@/components/draft-card"
+import { LoginRequestCard } from "@/components/login-requests"
 import { usePlanLink } from "@/components/plan-card"
 import { RefText } from "@/components/file-ref"
 import { IncomingProjectMessages, OutgoingProjectMessage, ProjectIdContext } from "@/components/project-messages"
@@ -338,6 +339,14 @@ function ProposalCall({ call, root, live }: { call: ToolCall; root?: string; liv
   return <DraftCard draft={draft} compact />
 }
 
+/** request_login: la tarjeta con el botón de login. Si el pedido ya no está (más de 24 h) o ya estaba logueado, la fila de siempre. */
+function LoginRequestCall({ call, root, live }: { call: ToolCall; root?: string; live: boolean }) {
+  const id = /\b(lr_[A-Za-z0-9]+)\b/.exec(call.result?.content ?? "")?.[1]
+  const request = useStore((s) => (id ? s.loginRequests[id] : undefined))
+  if (!request) return <ToolRow call={call} root={root} live={live} />
+  return <LoginRequestCard request={request} />
+}
+
 function ToolItem({ call, root, live }: { call: ToolCall; root?: string; live: boolean }) {
   switch (call.use.name) {
     case "TodoWrite":
@@ -350,6 +359,8 @@ function ToolItem({ call, root, live }: { call: ToolCall; root?: string; live: b
     case "mcp__control-plane__propose_session":
     case "mcp__control-plane__propose_plan":
       return <ProposalCall call={call} root={root} live={live} />
+    case "mcp__control-plane__request_login":
+      return <LoginRequestCall call={call} root={root} live={live} />
     case MESSAGE_TOOL:
       return <OutgoingProjectMessage call={call} />
     case "Agent":
@@ -629,6 +640,7 @@ const CARD_TOOLS = new Set([
   "mcp__control-plane__propose_prompt",
   "mcp__control-plane__propose_session",
   "mcp__control-plane__propose_plan",
+  "mcp__control-plane__request_login",
   MESSAGE_TOOL,
   "Agent",
   "Task",

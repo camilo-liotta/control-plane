@@ -206,6 +206,17 @@ describe("logins: pedidos desde el chat y propuestas frenadas", () => {
       assert.deepEqual(logins.list().map((x) => x.id), [id])
     })
 
+    it("avisa como una tarea nueva: toast con el sonido de tarea, que lleva al chat de quien pidió", async () => {
+      await logins.request(w, { cli: "ghx" })
+      const toasts = hub.messages.filter((m) => m.type === "toast" && m.event === "task")
+      assert.equal(toasts.length, 1)
+      const t = toasts[0] as { title: string; body: string; sessionId: string; projectId: string; open?: string }
+      assert.deepEqual([t.title, t.body, t.sessionId, t.projectId, t.open], [`${w.name} te pide un login`, "GitHub CLI", w.id, projectId, undefined])
+      // Un pedido repetido (el mismo login) no vuelve a avisar.
+      await logins.request(orq, { cli: "ghx" })
+      assert.equal(hub.messages.filter((m) => m.type === "toast" && m.event === "task").length, 1)
+    })
+
     it("si ya está logueado no crea nada y lo dice", async () => {
       state.ghx = "ok"
       const text = await logins.request(w, { cli: "ghx" })

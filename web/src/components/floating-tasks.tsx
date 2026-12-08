@@ -1,15 +1,18 @@
 import { ClipboardList, ExternalLink, Pin, X } from "lucide-react"
-import { useEffect, useId, useRef, useState, useSyncExternalStore } from "react"
+import { useEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react"
 import { Link } from "wouter"
 
+import type { LoginRequest } from "@shared/types"
 import { shortcutText } from "@shared/shortcuts"
 import { taskUrgent } from "@shared/task-order"
 
+import { LoginRequestRow, usePendingLogins } from "@/components/login-requests"
 import { OpenTaskList, useProjectTasks, type ProjectTasks } from "@/components/user-tasks"
 import { Button, buttonVariants } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { isFloatingOpen, useFloatingTasks } from "@/lib/floating-tasks"
 import { isMac } from "@/lib/nav"
+import { useStore } from "@/lib/store"
 import { useUi } from "@/lib/ui"
 import { cn } from "@/lib/utils"
 
@@ -48,8 +51,12 @@ export function FloatingTasks({ projectId }: { projectId: string }) {
   const open = useFloatingTasks((s) => isFloatingOpen(s, projectId))
   const pinned = useFloatingTasks((s) => !!s.pinned[projectId])
   const { open: openPanel, close, pin } = useFloatingTasks.getState()
-  const count = view.shownOpen.length
-  const urgent = view.shownOpen.filter((t) => taskUrgent(t, now))
+  // Los logins que pidieron las sesiones (request_login) van arriba, como un grupo, y suman a la cuenta.
+  const logins = usePendingLogins(projectId)
+  const stuck = useStore((s) => Object.values(s.drafts).some((d) => d.projectId === projectId && d.blockedBy.length > 0))
+  const count = view.shownOpen.length + logins.length
+  // Alerta: algo frena a una sesión, vence pronto o una propuesta espera un login.
+  const urgent = [...view.shownOpen.filter((t) => taskUrgent(t, now)), ...(stuck ? [null] : [])]
   const waiting = view.shownOpen.filter((t) => t.blocking).length
   const panelId = useId()
   const chip = useRef<HTMLButtonElement>(null)
@@ -92,19 +99,24 @@ export function FloatingTasks({ projectId }: { projectId: string }) {
   }, [card_, pinned])
 
   // Una tarea nueva: el chip aparece (o se anima) y el lector de pantalla la anuncia.
-  const seen = useRef(new Set(view.shownOpen.map((t) => t.id)))
+  const items = useMemo(
+    () => [...view.shownOpen.map((t) => ({ id: t.id, title: t.title })), ...logins.map((r) => ({ id: r.id, title: `loguearte en ${r.state.name}` }))],
+    [view.shownOpen, logins]
+  )
+  const seen = useRef(new Set(items.map((t) => t.id)))
   const [arrival, setArrival] = useState<{ n: number; title: string }>({ n: 0, title: "" })
   useEffect(() => {
-    const fresh = view.shownOpen.filter((t) => !seen.current.has(t.id))
-    seen.current = new Set(view.shownOpen.map((t) => t.id))
+    const fresh = items.filter((t) => !seen.current.has(t.id))
+    seen.current = new Set(items.map((t) => t.id))
     if (fresh.length) setArrival((a) => ({ n: a.n + 1, title: fresh[0]!.title }))
-  }, [view.shownOpen])
+  }, [items])
 
   const tone = urgent.length > 0
   const label =
     `${count} ${count === 1 ? "tarea abierta" : "tareas abiertas"}` +
+    (logins.length > 0 ? `, ${logins.length === 1 ? "un login pendiente" : `${logins.length} logins pendientes`}` : "") +
     (waiting > 0 ? `, ${waiting === 1 ? "una frena a una sesión" : `${waiting} frenan a sesiones`}` : "") +
-    (urgent.length > waiting ? ", alguna vence pronto" : "")
+    (urgent.length > waiting ? ", alguna vence pronto o frena una propuesta" : "")
   const shortcut = shortcutText("tasks", isMac)
 
   return (
@@ -153,7 +165,7 @@ export function FloatingTasks({ projectId }: { projectId: string }) {
               className="pointer-events-auto flex max-h-[70vh] min-h-0 w-full flex-col overflow-hidden rounded-2xl bg-popover text-sm text-popover-foreground shadow-overlay ring-1 ring-foreground/10 outline-none motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-2 motion-safe:duration-150"
             >
               <PanelHeader projectId={projectId} count={count} pinned={pinned} onPin={() => pin(projectId, !pinned)} onClose={() => close(projectId)} shortcut={shortcut} />
-              <PanelBody view={view} />
+              <PanelBody view={view} logins={logins} />
             </section>
           )}
         </div>
@@ -167,7 +179,7 @@ export function FloatingTasks({ projectId }: { projectId: string }) {
               <SheetDescription className="sr-only">Las tareas abiertas del proyecto, en el orden en que conviene hacerlas.</SheetDescription>
               <PanelHeader projectId={projectId} count={count} sheet shortcut={shortcut} />
             </SheetHeader>
-            <PanelBody view={view} />
+            <PanelBody view={view} logins={logins} />
           </SheetContent>
         </Sheet>
       )}
@@ -246,9 +258,21 @@ function PanelHeader({
   )
 }
 
-function PanelBody({ view }: { view: ProjectTasks }) {
+function PanelBody({ view, logins }: { view: ProjectTasks; logins: LoginRequest[] }) {
+  const tasks = view.visible.length > 0
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      {logins.length > 0 && (
+        <section aria-label="Logins pendientes" data-floating-logins>
+          <h3 className="px-4 pt-3 pb-1.5 text-2xs font-semibold tracking-wide text-muted-foreground uppercase sm:px-5">Logins pendientes · {logins.length}</h3>
+          <ul className="divide-y border-t">
+            {logins.map((r) => (
+              <LoginRequestRow key={r.id} request={r} />
+            ))}
+          </ul>
+        </section>
+      )}
+      {logins.length > 0 && tasks && <h3 className="border-t px-4 pt-3 pb-1.5 text-2xs font-semibold tracking-wide text-muted-foreground uppercase sm:px-5">Tareas · {view.visible.length}</h3>}
       <OpenTaskList view={view} />
     </div>
   )
