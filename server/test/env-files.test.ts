@@ -414,7 +414,7 @@ describe("env-files: guardar", () => {
     assert.equal(after.uid, before.uid)
     assert.equal(after.gid, before.gid)
     assert.notEqual(after.ino, before.ino) // reemplazo por rename, no escritura en el lugar
-    assert.deepEqual(fs.readdirSync(root).filter((n) => n.includes(".tmp")), [])
+    assert.deepEqual(fs.readdirSync(root).filter((n) => n.includes(".tmp") || n.includes(".cp-tmp-")), [])
     w(".env.estricto", "A=1\n", 0o600)
     const r2 = await readEnvFile(root, ".env.estricto")
     await writeEnvFile(root, ".env.estricto", "A=2\n", r2.hash)

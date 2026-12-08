@@ -101,6 +101,7 @@ function catalog(state: Record<string, CliAuthState>, calls: string[] = []): Cli
     { ...base, id: "ghx", name: "GitHub CLI", auth: [{ label: null, check: check("ghx"), login: ["auth", "login"] }] },
     { ...base, id: "gcx", name: "Google Cloud CLI", auth: [{ label: "Tu usuario", check: check("gcx0"), login: ["auth", "login"] }, { label: "Credenciales de aplicación", check: check("gcx1"), login: ["auth", "adc"] }] },
     { ...base, id: "psqlx", name: "psql", auth: [{ label: null, check: check("psqlx"), terminalLogin: "psql" }] },
+    { ...base, id: "gone", name: "CLI ausente", bins: ["cp-no-such-binary-xyz"], auth: [{ label: null, check: check("gone"), login: ["login"] }] },
     { ...base, id: "nologin", name: "Sin login", auth: [{ label: null, check: check("nologin") }] },
     { ...base, id: "nocreds", name: "Sin credenciales" },
   ]
@@ -553,6 +554,23 @@ describe("logins: pedidos desde el chat y propuestas frenadas", () => {
       state.ghx = "ok"
       await logins.check(projectId, { cli: "ghx", credential: 0 })
       assert.equal(tasks.get(t.id)!.status, "done")
+    })
+
+    it("un CLI que no está instalado no se sondea, el estado lo dice, y se vuelve a mirar cuando se instala", async () => {
+      const id = await propose([{ cli: "gone" }])
+      await flush()
+      const d = db.getDraft(id)!
+      assert.deepEqual(d.blockedBy.map((b) => [b.cli, b.installed, b.state]), [["gone", false, "logged_out"]])
+      assert.equal(logins.watched().size, 0)
+      await flush()
+      assert.equal(logins.polling === false || logins.watched().size === 0, true)
+      // Lo instalan por afuera: el escaneo lo ve (acá, una consulta directa) y lo que esperaba se vuelve a consultar.
+      await clis.view(true)
+      clis.specs().find((c) => c.id === "gone")!.bins = ["node"]
+      state.gone = "ok"
+      await clis.credential("gone", 0, true)
+      await until(() => db.getDraft(id)!.blockedBy.length === 0, "se libera al instalarse y loguearse")
+      assert.equal(hub.drafts(id).at(-1)!.blockedBy.length, 0)
     })
 
     it("al terminar un job de login se vuelve a mirar enseguida lo que esperaba", async () => {

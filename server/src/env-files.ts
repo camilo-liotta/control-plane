@@ -23,6 +23,14 @@ const MAX_PATH_LENGTH = 1024
 /** Carpetas que no se recorren (en minúsculas), y además toda la que empiece con punto. */
 const EXCLUDED_DIRS = new Set(["node_modules", "dist", "build", "out", ".next", ".venv", "venv", "vendor", "target", "coverage", ".turbo", ".cache", ".git"])
 const ENV_NAME = /^\.env(\..+)?$/
+/**
+ * El temporal con que se guarda (empieza por `.env.` para que lo tape un `.gitignore` con `.env*`) y el que usaban
+ * las versiones anteriores. No son `.env`: ni se listan ni se abren.
+ */
+const TMP_NAME = /^\.env\.cp-tmp-[0-9a-f]{16}$/
+const OLD_TMP_NAME = /^\.cp-env-[0-9a-f]{16}\.tmp$/
+/** Un temporal más viejo que esto es de un guardado que no terminó (el proceso murió antes del rename). */
+export const STALE_TMP_MS = 10 * 60_000
 const TEMPLATE_NAME = /\.(example|sample|template|dist)$/i
 const O_NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0
 /** Abrir un FIFO puesto a último momento no tiene que colgar un hilo del server. */
@@ -48,7 +56,28 @@ const isExcludedDir = (name: string) => name.startsWith(".") || EXCLUDED_DIRS.ha
 /** Controles, marcas de formato (RTL, ancho cero…), separadores de línea y, en Windows, `:` (flujos alternativos). */
 const BAD_CHARS = process.platform === "win32" ? /[\p{Cc}\p{Cf}\u2028\u2029:]/u : /[\p{Cc}\p{Cf}\u2028\u2029]/u
 
-export const isEnvName = (name: string) => ENV_NAME.test(name) && !BAD_CHARS.test(name)
+export const isEnvName = (name: string) => ENV_NAME.test(name) && !TMP_NAME.test(name) && !BAD_CHARS.test(name)
+
+/**
+ * Borra de una carpeta ya validada los temporales de guardado de más de 10 minutos (pueden tener el contenido de un
+ * `.env`). Solo archivos regulares con el nombre exacto, sin seguir enlaces: un symlink con ese nombre no se toca.
+ */
+export async function cleanStaleTemps(dir: string, nowMs = Date.now()): Promise<void> {
+  let entries: fs.Dirent[]
+  try {
+    entries = await fs.promises.readdir(dir, { withFileTypes: true })
+  } catch {
+    return
+  }
+  for (const e of entries) {
+    if (!e.isFile() || !(TMP_NAME.test(e.name) || OLD_TMP_NAME.test(e.name))) continue
+    const file = path.join(dir, e.name)
+    try {
+      const st = await fs.promises.lstat(file)
+      if (st.isFile() && nowMs - st.mtimeMs > STALE_TMP_MS) await fs.promises.unlink(file)
+    } catch {}
+  }
+}
 export const isTemplateName = (name: string) => isEnvName(name) && TEMPLATE_NAME.test(name)
 
 /** ¿`p` queda estrictamente adentro de `root`? Los dos ya pasaron por realpath. */
@@ -244,6 +273,7 @@ export async function listEnvFiles(root: string): Promise<EnvFile[]> {
       } catch {
         continue
       }
+      await cleanStaleTemps(dir)
       entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
       for (const e of entries) {
         if (e.isDirectory()) {
@@ -314,7 +344,8 @@ export async function writeEnvFile(root: string, input: unknown, text: unknown, 
   if (hashOf(current.buf) !== baseHash) throw new EnvFileError(409, "El archivo cambió en el disco", "changed_on_disk")
 
   const dir = path.dirname(resolved.real)
-  const tmp = path.join(dir, `.cp-env-${randomBytes(8).toString("hex")}.tmp`)
+  await cleanStaleTemps(dir)
+  const tmp = path.join(dir, `.env.cp-tmp-${randomBytes(8).toString("hex")}`)
   let fh: fs.promises.FileHandle | null = null
   try {
     fh = await fs.promises.open(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | O_NOFOLLOW, 0o600)

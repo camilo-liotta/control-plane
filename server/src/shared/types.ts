@@ -701,6 +701,8 @@ export interface LoginNeedState extends LoginNeed {
   /** La credencial, si el CLI tiene varias. */
   label: string | null
   state: CliAuthState
+  /** false: el CLI no está instalado en esta máquina (no hay a qué loguearse todavía; no se sondea hasta que se instale). Con "claude", siempre true. */
+  installed: boolean
   /** Solo con cli "claude": la cuenta de Claude Code a loguear (POST /api/accounts/:id/login). */
   accountId: string | null
 }
