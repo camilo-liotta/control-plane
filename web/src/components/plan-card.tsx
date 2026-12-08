@@ -35,7 +35,8 @@ import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { useAccess, useCan } from "@/lib/access"
 import { api, type PlanStepEdit } from "@/lib/api"
-import { failed } from "@/lib/errors"
+import { BlockedBanner, BlockedSend, SendAnyway, useBlocked } from "@/components/login-requests"
+import { failed, toastBlocked } from "@/lib/errors"
 import { timeAgo } from "@/lib/format"
 import { modelName } from "@/lib/models"
 import { reveal } from "@/lib/reveal"
@@ -160,6 +161,8 @@ export function PlanCard({ draft, compact = false, bare = false, className }: { 
     setKeys(list.map(() => lastKey.current++))
   }, [serverSteps, draft.revision])
 
+  // Frenado por un login que falta: no arranca hasta que se loguee (o lo mandás igual).
+  const blocked = useBlocked(draft)
   const ready = draft.state === "ready"
   const approved = draft.state === "sent" && draft.planState !== null
   const paused = draft.planState === "paused"
@@ -186,10 +189,10 @@ export function PlanCard({ draft, compact = false, bare = false, className }: { 
   }
   const edits = edited ? { steps } : {}
 
-  const send = () =>
+  const send = (force = false) =>
     action.run("send", () =>
       api
-        .sendDraft(draft.id, edits)
+        .sendDraft(draft.id, force ? { ...edits, force: true } : edits)
         .then(
           () =>
             toast.success(
@@ -199,7 +202,9 @@ export function PlanCard({ draft, compact = false, bare = false, className }: { 
                   ? `Sesión ${draft.newSession?.name} creada con el plan`
                   : `Plan enviado a ${target?.name ?? "la sesión"}`
             ),
-          failed(draft.revises ? "enviar los cambios al plan" : "enviar el plan")
+          (err: unknown) => {
+            if (!toastBlocked(err)) failed(draft.revises ? "enviar los cambios al plan" : "enviar el plan")(err)
+          }
         )
     )
   const save = () => action.run("save", () => api.editDraft(draft.id, { steps }).then(() => toast.success("Pasos guardados"), failed("guardar los pasos")))
@@ -346,12 +351,17 @@ export function PlanCard({ draft, compact = false, bare = false, className }: { 
           </p>
         )}
 
+        <BlockedBanner draft={draft} {...blocked} />
+
         {ready && respond && (
           <footer className="mt-3 flex flex-wrap items-center gap-2">
-            <Button size="sm" onClick={send} disabled={busy}>
-              {action.busy("send") ? <Spinner /> : <Send />}
-              {edited ? "Enviar con cambios" : draft.revises ? "Enviar cambios" : "Enviar plan"}
-            </Button>
+            <BlockedSend blocked={blocked.blocked} by={blocked.by}>
+              <Button size="sm" onClick={() => send()} disabled={busy || blocked.blocked}>
+                {action.busy("send") ? <Spinner /> : <Send />}
+                {edited ? "Enviar con cambios" : draft.revises ? "Enviar cambios" : "Enviar plan"}
+              </Button>
+            </BlockedSend>
+            <SendAnyway blocked={blocked.blocked} by={blocked.by} disabled={busy} onSend={() => send(true)} />
             {edited && (
               <>
                 <Button size="sm" variant="outline" onClick={save} disabled={busy}>

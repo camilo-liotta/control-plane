@@ -272,6 +272,16 @@ export class Logins implements LoginHook {
     }
     this.deps.db.insertLoginRequest(r)
     this.emit(r.id)
+    // Avisa como una tarea nueva (toast, sonido y aviso nativo): el "Ver" lleva al chat de quien lo pidió, donde está el botón.
+    this.deps.hub.broadcast({
+      type: "toast",
+      level: "info",
+      event: "task",
+      title: `${from.name} te pide un login`,
+      body: info.name,
+      projectId: from.projectId,
+      sessionId: from.id,
+    })
     this.poke()
     return `Pedido ${r.id}: en tu mensaje aparece el botón para que el usuario se loguee en ${info.name}. Cuando quede logueado te aviso. Seguí con lo que no dependa de esto.`
   }

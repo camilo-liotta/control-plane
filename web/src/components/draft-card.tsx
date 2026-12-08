@@ -9,6 +9,7 @@ import type { Draft } from "@shared/types"
 import { DraftAfkMarks } from "@/components/afk-summary"
 import { FileRefScope, RefText } from "@/components/file-ref"
 import { ModelPill, useSessionModelName } from "@/components/model-choice"
+import { BlockedBanner, BlockedSend, SendAnyway, useBlocked } from "@/components/login-requests"
 import { PlanCard } from "@/components/plan-card"
 import { TonePill } from "@/components/status"
 import { cleanSpecs, SubagentSpecEditor, SubagentSpecList } from "@/components/subagent-specs"
@@ -19,6 +20,7 @@ import { Spinner } from "@/components/ui/spinner"
 import { Textarea } from "@/components/ui/textarea"
 import { useAccess, useCan } from "@/lib/access"
 import { api } from "@/lib/api"
+import { toastBlocked } from "@/lib/errors"
 import { timeAgo } from "@/lib/format"
 import { draftStateView } from "@/lib/status"
 import { undoable } from "@/lib/undo"
@@ -58,6 +60,8 @@ function PromptCard({ draft, compact = false, className }: CardProps) {
   // El modelo y el esfuerzo viajan solo si los cambiaste.
   const modelEdits = model.model !== draft.model || model.effort !== draft.effort ? model : {}
 
+  // Frenada por un login que falta: no se envía hasta que se loguee (o la mandás igual).
+  const blocked = useBlocked(draft)
   const view = draftStateView[draft.state]
   const open = draft.state === "ready" || draft.state === "staged"
   const long = draft.prompt.length > 420 || draft.prompt.split("\n").length > 8
@@ -78,26 +82,26 @@ function PromptCard({ draft, compact = false, className }: CardProps) {
       toast.success(ok)
       setEditing(false)
     } catch (err) {
-      toast.error(failed, { description: err instanceof Error ? err.message : String(err) })
+      if (!toastBlocked(err)) toast.error(failed, { description: err instanceof Error ? err.message : String(err) })
     } finally {
       setBusy(null)
     }
   }
 
-  const send = () =>
+  const send = (force = false) =>
     run(
       "send",
       () =>
-        api.sendDraft(
-          draft.id,
-          basic
+        api.sendDraft(draft.id, {
+          ...(basic
             ? editing
               ? { title, prompt }
               : {}
             : editing
               ? { title, prompt, subagents: cleanSpecs(subagents), ...modelEdits, ...(draft.kind === "session" ? { name, role } : { fresh }) }
-              : { ...modelEdits, ...(draft.kind === "prompt" ? { fresh } : {}) }
-        ),
+              : { ...modelEdits, ...(draft.kind === "prompt" ? { fresh } : {}) }),
+          ...(force ? { force: true } : {}),
+        }),
       draft.kind === "session" ? `Sesión ${name || draft.newSession?.name} creada` : `Propuesta enviada a ${target?.name ?? "la sesión"}`,
       draft.kind === "session" ? "No se pudo crear la sesión" : "No se pudo enviar la propuesta"
     )
@@ -238,12 +242,17 @@ function PromptCard({ draft, compact = false, className }: CardProps) {
           </p>
         )}
 
+        <BlockedBanner draft={draft} {...blocked} />
+
         {draft.state === "ready" && respond && (
           <footer className="mt-3 flex flex-wrap items-center gap-2">
-            <Button size="sm" onClick={send} disabled={busy !== null}>
-              {busy === "send" ? <Spinner /> : <Send />}
-              {editing ? "Enviar con cambios" : draft.kind === "session" ? "Crear y enviar" : "Enviar"}
-            </Button>
+            <BlockedSend blocked={blocked.blocked} by={blocked.by}>
+              <Button size="sm" onClick={() => send()} disabled={busy !== null || blocked.blocked}>
+                {busy === "send" ? <Spinner /> : <Send />}
+                {editing ? "Enviar con cambios" : draft.kind === "session" ? "Crear y enviar" : "Enviar"}
+              </Button>
+            </BlockedSend>
+            <SendAnyway blocked={blocked.blocked} by={blocked.by} disabled={busy !== null} onSend={() => send(true)} />
             {editing ? (
               <>
                 <Button

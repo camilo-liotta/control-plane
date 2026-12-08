@@ -4,6 +4,7 @@ import { Link, useLocation } from "wouter"
 
 import { DraftCard } from "@/components/draft-card"
 import { ReportCard } from "@/components/report-card"
+import { LoginRequestRow } from "@/components/login-requests"
 import { PriorityBadge } from "@/components/user-tasks"
 import { SessionLamp, TonePill } from "@/components/status"
 import { Badge } from "@/components/ui/badge"
@@ -12,7 +13,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { inboxCounts, taskWaits } from "@shared/inbox-count"
 import { orderTasks } from "@shared/task-order"
-import type { Draft, Report, Session, UserTask } from "@shared/types"
+import type { Draft, LoginRequest, Report, Session, UserTask } from "@shared/types"
 import { needReason } from "@/lib/status"
 import { useStore } from "@/lib/store"
 import { useUi } from "@/lib/ui"
@@ -24,6 +25,8 @@ interface Bucket {
   projectId: string
   needs: Session[]
   todo: UserTask[]
+  /** Pedidos de login de las sesiones (request_login) que siguen pendientes. */
+  logins: LoginRequest[]
   ready: Draft[]
   staged: Draft[]
   /** Planes en pausa: esperan a la orquestadora o a vos. */
@@ -62,6 +65,7 @@ function summary(b: Bucket, afk: boolean) {
   return [
     b.needs.length && plural(b.needs.length, "te necesita", "te necesitan"),
     blocking && plural(blocking, "tarea te espera", "tareas te esperan"),
+    b.logins.length && plural(b.logins.length, "login pendiente", "logins pendientes"),
     b.todo.length - blocking && plural(b.todo.length - blocking, "tarea", "tareas"),
     b.ready.length && (afk ? plural(b.ready.length, "espera tu vuelta", "esperan tu vuelta") : plural(b.ready.length, "propuesta lista", "propuestas listas")),
     b.staged.length && `${b.staged.length} en preparación`,
@@ -82,6 +86,7 @@ export function InboxSheet() {
   const projects = useStore((s) => s.projects)
   const compactions = useStore((s) => s.compactions)
   const tasks = useStore((s) => s.tasks)
+  const loginRequests = useStore((s) => s.loginRequests)
   const [location] = useLocation()
   const here = /^\/p\/([^/]+)/.exec(location)?.[1]
   // Lo que plegaste o abriste a mano; se olvida cada vez que se abre la Bandeja.
@@ -92,7 +97,7 @@ export function InboxSheet() {
 
   const byProject: Record<string, Bucket> = {}
   const bucket = (projectId: string) =>
-    (byProject[projectId] ??= { projectId, needs: [], todo: [], ready: [], staged: [], paused: [], queue: [], urgent: false, latest: 0 })
+    (byProject[projectId] ??= { projectId, needs: [], todo: [], logins: [], ready: [], staged: [], paused: [], queue: [], urgent: false, latest: 0 })
   const touch = (b: Bucket, at: number) => {
     b.latest = Math.max(b.latest, at)
     return b
@@ -103,6 +108,9 @@ export function InboxSheet() {
   }
   for (const t of Object.values(tasks)) {
     if (t.status === "open") touch(bucket(t.projectId), t.updatedAt).todo.push(t)
+  }
+  for (const r of Object.values(loginRequests).sort((a, b) => a.createdAt - b.createdAt)) {
+    if (r.status === "pending") touch(bucket(r.projectId), r.createdAt).logins.push(r)
   }
   // El mismo orden que en el tablero del proyecto: las que frenan, por prioridad, por fecha.
   for (const b of Object.values(byProject)) b.todo = orderTasks(b.todo)
@@ -214,6 +222,13 @@ export function InboxSheet() {
                             <ChevronRight className="size-4 shrink-0 text-muted-foreground" />
                           </Link>
                         </li>
+                      ))}
+                    </Rows>
+                  </Group>
+                  <Group title="Logins pendientes" count={b.logins.length}>
+                    <Rows>
+                      {b.logins.map((r) => (
+                        <LoginRequestRow key={r.id} request={r} />
                       ))}
                     </Rows>
                   </Group>
