@@ -30,6 +30,7 @@ export const POLICY: Readonly<Record<string, Tier>> = {
   "GET /api/attachments/:id": "read",
   "GET /api/projects/:id/messages": "read",
   "GET /api/projects/:id/scheduled": "read",
+  "GET /api/sessions/:id/background": "read",
   "GET /api/projects/:id/overview": "read",
   "GET /api/projects/:id/archived": "read",
   "GET /api/projects/:id/afk-log": "read",
@@ -54,10 +55,13 @@ export const POLICY: Readonly<Record<string, Tier>> = {
   // ---- control
   "POST /api/sessions/:id/start": "control",
   "POST /api/sessions/:id/stop": "control",
+  "POST /api/sessions/:id/background/:taskId/stop": "control",
   "POST /api/projects/:id/afk": "control",
   "POST /api/drafts/:id/plan/resume": "control",
 
   // ---- never: todo lo demás, a propósito y una por una
+  // La salida de una tarea en segundo plano puede traer secretos (variables, tokens que imprime un comando).
+  "GET /api/sessions/:id/background/:taskId/output": "never",
   // Ajustes del dashboard y el límite de uso (5 h, semanal, tope de gasto): se manejan desde esta máquina.
   "GET /api/settings": "never",
   "PATCH /api/settings": "never",

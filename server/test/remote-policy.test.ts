@@ -62,6 +62,8 @@ describe("contrato de rutas (R4.1)", () => {
 
 describe("lo que NUNCA se abre desde afuera (R4.3), una prueba por entrada", () => {
   const never: [string, string][] = [
+    // la salida de una tarea en segundo plano (puede traer secretos)
+    ["GET", "/api/sessions/:id/background/:taskId/output"],
     // terminal
     ["POST", "/api/sessions/:id/terminal"],
     ["GET", "/api/sessions/:id/terminal"],
@@ -216,6 +218,7 @@ describe("las listas exactas de cada nivel (R4.4, R5.1)", () => {
         "GET /api/sessions/:id/reports",
         "GET /api/sessions/:id/changes",
         "GET /api/sessions/:id/attachments",
+        "GET /api/sessions/:id/background",
         "GET /api/sessions/:id/commands",
         "GET /api/attachments/:id",
         "GET /api/projects/:id/messages",
@@ -250,7 +253,7 @@ describe("las listas exactas de cada nivel (R4.4, R5.1)", () => {
   })
 
   it("control", () => {
-    assert.deepEqual(keysOf("control"), ["POST /api/sessions/:id/start", "POST /api/sessions/:id/stop", "POST /api/projects/:id/afk", "POST /api/drafts/:id/plan/resume"].sort())
+    assert.deepEqual(keysOf("control"), ["POST /api/sessions/:id/start", "POST /api/sessions/:id/stop", "POST /api/sessions/:id/background/:taskId/stop", "POST /api/projects/:id/afk", "POST /api/drafts/:id/plan/resume"].sort())
   })
 })
 

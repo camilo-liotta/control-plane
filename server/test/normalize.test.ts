@@ -159,7 +159,10 @@ describe("StreamNormalizer · subagentes, comandos e imágenes", () => {
 
   it("las tareas de bash no se toman como subagentes", () => {
     const actions = norm().handle({ type: "system", subtype: "task_started", task_id: "b1", tool_use_id: "toolu_B", description: "sleep 4", task_type: "local_bash" })
-    assert.deepEqual(actions, [{ type: "activity", text: "sleep 4" }])
+    assert.deepEqual(actions, [
+      { type: "bg_started", taskId: "b1", runId: null, toolUseId: "toolu_B", taskType: "local_bash", description: "sleep 4", isBackgrounded: false, ambient: false, claudeSessionId: null },
+      { type: "activity", text: "sleep 4" },
+    ])
   })
 
   it("la salida de un comando local (/model) se muestra como aviso", () => {

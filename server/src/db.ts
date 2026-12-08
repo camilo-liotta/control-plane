@@ -2,6 +2,7 @@ import fs from "node:fs"
 import path from "node:path"
 import { DatabaseSync } from "node:sqlite"
 
+import type { BackgroundRecord } from "./background.ts"
 import type { Fingerprint } from "./fingerprint.ts"
 import type {
   AfkEndReason,
@@ -503,6 +504,17 @@ const MIGRATIONS: string[] = [
   // Claude Code perdió el login de la cuenta mientras la sesión trabajaba (ver login-watch.ts): para retomarla aunque se reinicie el server.
   `
   ALTER TABLE sessions ADD COLUMN login_lost TEXT;
+  `,
+  // Tareas en segundo plano de las sesiones (comandos con run_in_background, Monitor): ver background.ts.
+  `
+  CREATE TABLE background_tasks (
+    session_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    status TEXT NOT NULL,
+    ended_at INTEGER,
+    data TEXT NOT NULL,
+    PRIMARY KEY (session_id, task_id)
+  );
   `,
 ]
 
@@ -1559,6 +1571,7 @@ export class Db {
         .prepare("UPDATE drafts SET state = 'discarded' WHERE target_session_id = ? AND state IN ('staged', 'ready')")
         .run(id)
       this.db.prepare("DELETE FROM session_fingerprints WHERE session_id = ?").run(id)
+      this.db.prepare("DELETE FROM background_tasks WHERE session_id = ?").run(id)
       this.db.prepare("DELETE FROM held_messages WHERE session_id = ?").run(id)
       this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id)
       this.db.exec("COMMIT")
@@ -1590,6 +1603,7 @@ export class Db {
       this.db.prepare("DELETE FROM drafts WHERE project_id = ?").run(id)
       this.db.prepare("DELETE FROM afk_periods WHERE project_id = ?").run(id)
       this.db.prepare(`DELETE FROM session_fingerprints WHERE session_id IN (${sessionIds})`).run(id)
+      this.db.prepare(`DELETE FROM background_tasks WHERE session_id IN (${sessionIds})`).run(id)
       this.db.prepare(`DELETE FROM held_messages WHERE session_id IN (${sessionIds})`).run(id)
       this.db.prepare("DELETE FROM user_tasks WHERE project_id = ?").run(id)
       this.db.prepare("DELETE FROM login_requests WHERE project_id = ?").run(id)
@@ -1947,6 +1961,48 @@ export class Db {
         )
         .all(sinceMs) as Row[]
     ).map((r) => this.enrichDraft(toDraft(r)))
+  }
+
+  // ------------------------------------------------------ tareas en segundo plano
+
+  loadBackgroundTasks(sessionId: string): BackgroundRecord[] {
+    const rows = this.db.prepare("SELECT data FROM background_tasks WHERE session_id = ?").all(sessionId) as Row[]
+    const out: BackgroundRecord[] = []
+    for (const r of rows) {
+      try {
+        out.push(JSON.parse(String(r.data)) as BackgroundRecord)
+      } catch {}
+    }
+    return out
+  }
+
+  saveBackgroundTask(sessionId: string, rec: BackgroundRecord) {
+    this.db
+      .prepare(
+        "INSERT INTO background_tasks (session_id, task_id, status, ended_at, data) VALUES (?, ?, ?, ?, ?) ON CONFLICT (session_id, task_id) DO UPDATE SET status = excluded.status, ended_at = excluded.ended_at, data = excluded.data"
+      )
+      .run(sessionId, rec.id, rec.status, rec.endedAt, JSON.stringify(rec))
+  }
+
+  /** Las "running" de una sesión (o de todas) pasan a "lost": su proceso ya no está. */
+  markBackgroundLost(sessionId: string | null, at: number) {
+    const rows = (
+      sessionId
+        ? this.db.prepare("SELECT session_id, data FROM background_tasks WHERE status = 'running' AND session_id = ?").all(sessionId)
+        : this.db.prepare("SELECT session_id, data FROM background_tasks WHERE status = 'running'").all()
+    ) as Row[]
+    for (const r of rows) {
+      try {
+        const rec = JSON.parse(String(r.data)) as BackgroundRecord
+        rec.status = "lost"
+        rec.endedAt = at
+        this.saveBackgroundTask(String(r.session_id), rec)
+      } catch {}
+    }
+  }
+
+  pruneBackgroundTasks(before: number) {
+    this.db.prepare("DELETE FROM background_tasks WHERE status != 'running' AND ended_at < ?").run(before)
   }
 
   // ---------------------------------------------------------- login requests

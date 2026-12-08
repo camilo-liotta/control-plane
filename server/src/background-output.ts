@@ -1,0 +1,161 @@
+import fs from "node:fs"
+import os from "node:os"
+import path from "node:path"
+
+import { scrubSecrets } from "./clis.ts"
+import type { BackgroundOutput } from "./shared/types.ts"
+
+/** Lo que se devuelve de una vez: la cola de la salida al empezar y cada tramo nuevo al seguirla. */
+export const OUTPUT_CHUNK = 64 * 1024
+/** Una línea sin terminar se retiene mientras el archivo siga cambiando, para no cortar un secreto por la mitad. */
+const PARTIAL_LINE_HOLD_MS = 2000
+const SAFE_ID = /^[A-Za-z0-9_-]{1,100}$/
+const MAX_SCAN_DIRS = 300
+
+/**
+ * Las carpetas donde Claude Code deja la salida de sus tareas: `<tmp>/claude-<uid>/`. Su tmp es
+ * `CLAUDE_CODE_TMPDIR` o, si no está, el del sistema (`os.tmpdir()`). Sin uid (Windows) no se lee nada.
+ */
+export function claudeTmpRoots(env: NodeJS.ProcessEnv = process.env, opts: { uid?: number | null } = {}): string[] {
+  const uid = opts.uid === undefined ? process.getuid?.() : opts.uid
+  if (uid === undefined || uid === null) return []
+  const bases = [os.tmpdir()]
+  if (env.CLAUDE_CODE_TMPDIR) bases.unshift(env.CLAUDE_CODE_TMPDIR)
+  return [...new Set(bases.map((b) => path.join(b, `claude-${uid}`)))]
+}
+
+/** Cómo nombra Claude Code la carpeta de un proyecto dentro de su tmp: la ruta con todo lo que no es letra o número en guiones. */
+export const projectDirName = (cwd: string) => cwd.replace(/[^A-Za-z0-9]/g, "-")
+
+export interface OutputTarget {
+  /** El task_id. */
+  id: string
+  /** El id de la conversación de Claude Code con la que corrió (va en la ruta del archivo). */
+  claudeSessionId: string | null
+  /** La ruta que informó Claude Code (nunca viene de la web). */
+  outputFile: string | null
+  cwd: string | null
+}
+
+/**
+ * El archivo de salida de una tarea, o null si no se puede leer con seguridad. Solo vale un archivo regular,
+ * sin symlinks, cuyo realpath quede dentro de la carpeta de Claude Code de este usuario y que sea
+ * `<sesión>/tasks/<task_id>.output` de ESTA tarea de ESTA conversación: una ruta distinta (aunque
+ * venga de un resultado de herramienta) o el archivo de otra tarea no pasan.
+ */
+export function resolveOutputFile(target: OutputTarget, roots: string[] = claudeTmpRoots(), uid: number | undefined = process.getuid?.()): string | null {
+  const sid = target.claudeSessionId
+  if (!SAFE_ID.test(target.id) || !sid || !SAFE_ID.test(sid) || uid === undefined) return null
+  const realRoots: string[] = []
+  for (const root of roots) {
+    try {
+      const st = fs.lstatSync(root)
+      // La carpeta de Claude Code es del usuario: si la creó otro (o es un symlink), no se confía.
+      if (!st.isDirectory() || st.uid !== uid) continue
+      realRoots.push(fs.realpathSync(root))
+    } catch {}
+  }
+  if (!realRoots.length) return null
+
+  const name = `${target.id}.output`
+  const check = (file: string): string | null => {
+    if (!path.isAbsolute(file) || path.basename(file) !== name) return null
+    try {
+      if (!fs.lstatSync(file).isFile()) return null
+      const real = fs.realpathSync(file)
+      const parts = real.split(path.sep)
+      if (parts.at(-1) !== name || parts.at(-2) !== "tasks" || parts.at(-3) !== sid) return null
+      return realRoots.some((r) => real.startsWith(r + path.sep)) ? real : null
+    } catch {
+      return null
+    }
+  }
+
+  const guesses: string[] = []
+  if (target.outputFile) guesses.push(target.outputFile)
+  for (const root of roots) if (target.cwd) guesses.push(path.join(root, projectDirName(target.cwd), sid, "tasks", name))
+  for (const g of guesses) {
+    const ok = check(g)
+    if (ok) return ok
+  }
+  // Sin la ruta a mano (un Monitor la informa recién al terminar): se busca la carpeta de la conversación entre los proyectos.
+  for (const root of roots) {
+    let dirs: fs.Dirent[]
+    try {
+      dirs = fs.readdirSync(root, { withFileTypes: true }).filter((d) => d.isDirectory())
+    } catch {
+      continue
+    }
+    for (const d of dirs.slice(0, MAX_SCAN_DIRS)) {
+      const ok = check(path.join(root, d.name, sid, "tasks", name))
+      if (ok) return ok
+    }
+  }
+  return null
+}
+
+/** Cuántos bytes del final de `buf` son el principio de un carácter UTF-8 que todavía no llegó entero. */
+function incompleteTail(buf: Buffer, end: number): number {
+  for (let back = 1; back <= 3 && back <= end; back++) {
+    const b = buf[end - back]!
+    if ((b & 0xc0) === 0x80) continue
+    const need = b >= 0xf0 ? 4 : b >= 0xe0 ? 3 : b >= 0xc0 ? 2 : 1
+    return need > back ? back : 0
+  }
+  return 0
+}
+
+/**
+ * Un tramo de la salida desde `offset` (o, sin offset, la cola: los últimos OUTPUT_CHUNK bytes). `file` ya pasó
+ * por resolveOutputFile. Pasa el texto por scrubSecrets. `running`: la tarea sigue y el archivo puede crecer.
+ */
+export function readOutput(file: string, opts: { offset: number | null; running: boolean; now?: number; max?: number }): BackgroundOutput {
+  const max = opts.max ?? OUTPUT_CHUNK
+  const now = opts.now ?? Date.now()
+  const noFollow = process.platform === "win32" ? 0 : (fs.constants.O_NOFOLLOW ?? 0)
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | noFollow)
+  try {
+    const st = fs.fstatSync(fd)
+    if (!st.isFile()) throw new Error("La salida no es un archivo")
+    const size = st.size
+    let start = opts.offset ?? 0
+    let reset = false
+    let tail = false
+    if (opts.offset === null || start > size || start < 0) {
+      reset = opts.offset !== null
+      tail = true
+      start = Math.max(0, size - max)
+    }
+    const buf = Buffer.alloc(Math.min(max, size - start))
+    const read = buf.length ? fs.readSync(fd, buf, 0, buf.length, start) : 0
+    let from = 0
+    let end = read
+    if (tail && start > 0) {
+      // Arranca en el medio de algo: sin la media línea (o el medio carácter) del principio.
+      const nl = buf.subarray(0, read).indexOf(0x0a)
+      from = nl >= 0 ? nl + 1 : 0
+      while (nl < 0 && from < read && (buf[from]! & 0xc0) === 0x80) from++
+    }
+    const more = start + read < size
+    const quiet = !opts.running || now - st.mtimeMs > PARTIAL_LINE_HOLD_MS
+    if (!quiet && !more && read > 0 && buf[read - 1] !== 0x0a) {
+      // El archivo sigue creciendo: la línea sin terminar espera al próximo tramo.
+      const nl = buf.subarray(from, read).lastIndexOf(0x0a)
+      end = nl >= 0 ? from + nl + 1 : from
+    } else {
+      end -= incompleteTail(buf, end)
+    }
+    const text = scrubSecrets(buf.subarray(from, Math.max(from, end)).toString("utf8"))
+    const next = start + Math.max(from, end)
+    return {
+      text,
+      offset: next,
+      size,
+      truncated: tail && start > 0,
+      reset,
+      done: !opts.running && next >= size,
+    }
+  } finally {
+    fs.closeSync(fd)
+  }
+}
