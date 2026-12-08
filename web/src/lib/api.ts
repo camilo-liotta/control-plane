@@ -16,6 +16,7 @@ import type {
   ClaudeSettingValue,
   CliJob,
   CliView,
+  LoginRequest,
   UserTask,
   Environment,
   Credential,
@@ -291,7 +292,10 @@ export const api = {
   permission: (id: string, requestId: string, allow: boolean) =>
     request("POST", `/api/sessions/${id}/permission`, { requestId, allow }),
 
-  sendDraft: (id: string, edits: DraftEdits & { name?: string; role?: string } = {}) => request<Draft>("POST", `/api/drafts/${id}/send`, edits),
+  /** `force`: enviar igual una propuesta frenada por un login (sin force, 409 con code "blocked_by_login"). */
+  sendDraft: (id: string, edits: DraftEdits & { name?: string; role?: string; force?: boolean } = {}) => request<Draft>("POST", `/api/drafts/${id}/send`, edits),
+  /** El usuario dice que un pedido de login ya no hace falta. */
+  dismissLoginRequest: (id: string) => request<LoginRequest>("POST", `/api/login-requests/${id}/dismiss`),
   discardDraft: (id: string) => request<Draft>("POST", `/api/drafts/${id}/discard`),
   editDraft: (id: string, edits: DraftEdits) => request<Draft>("PATCH", `/api/drafts/${id}`, edits),
   pausePlan: (id: string) => request<Draft>("POST", `/api/drafts/${id}/plan/pause`),

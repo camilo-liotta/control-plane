@@ -26,6 +26,7 @@ import { assertNotReserved, nameTaken } from "./names.ts"
 import { archiveProject, restoreProject } from "./project-archive.ts"
 import type { Clis } from "./clis.ts"
 import type { UserTasks } from "./user-tasks.ts"
+import { BLOCKED_BY_LOGIN, LoginBlockedError, type Logins } from "./logins.ts"
 import type { Environments } from "./environments.ts"
 import type { SkillMarket } from "./skill-market.ts"
 import { redactSnapshot } from "./remote/redact.ts"
@@ -47,6 +48,7 @@ export interface Deps {
   skillMarket: SkillMarket
   clis: Clis
   tasks: UserTasks
+  logins: Logins
   environments: Environments
   editor: Editor
   apps: Apps
@@ -62,7 +64,7 @@ const DAY = 24 * 60 * 60 * 1000
 
 const DEFAULT_APP_SETTINGS: AppSettings = { resumeOnRenewal: true }
 
-export function snapshot({ db, sessions, orchestration, accounts, compaction, tasks, environments, apps }: Deps): Snapshot {
+export function snapshot({ db, sessions, orchestration, accounts, compaction, tasks, logins, environments, apps }: Deps): Snapshot {
   return {
     projects: db.listProjects().map((p) => orchestration.projectView(p)),
     sessions: sessions.list(),
@@ -71,6 +73,7 @@ export function snapshot({ db, sessions, orchestration, accounts, compaction, ta
     accounts: accounts.list().map((a) => accounts.view(a, sessions.usageFor(a.id), sessions.limitFor(a.id))),
     compactions: compaction.list(),
     tasks: tasks.list(),
+    loginRequests: logins.list(),
     environments: environments.list(),
     apps: apps.all(),
     turns: sessions.turns(),
@@ -97,7 +100,7 @@ function isGitRepo(dir: string) {
 }
 
 export function registerApi(app: FastifyInstance, deps: Deps) {
-  const { db, sessions, orchestration, attachments, accounts, compaction, tools, overview, skillMarket, clis, tasks, environments, editor, apps } = deps
+  const { db, sessions, orchestration, attachments, accounts, compaction, tools, overview, skillMarket, clis, tasks, logins, environments, editor, apps } = deps
   const fileRefs = new PathResolver()
 
   // ------------------------------------------------------------------ entornos (sin secretos, salvo /secret)
@@ -1065,10 +1068,22 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
 
   // ------------------------------------------------------------------ drafts
 
-  app.post<{ Params: { id: string }; Body: DraftEdits & { name?: string; role?: string } }>(
+  // `force`: enviar igual una propuesta frenada por un login. Sin force y frenada, 409 con code "blocked_by_login".
+  app.post<{ Params: { id: string }; Body: (DraftEdits & { name?: string; role?: string; force?: boolean }) | null }>(
     "/api/drafts/:id/send",
-    (req, reply) => guard(reply, () => orchestration.sendDraft(req.params.id, req.body ?? {}))
+    async (req, reply) => {
+      try {
+        const { force, ...edits } = req.body ?? {}
+        return reply.send(await (force === true ? orchestration.sendDraft(req.params.id, edits, false, { force: true }) : orchestration.sendDraft(req.params.id, edits)))
+      } catch (err) {
+        if (err instanceof LoginBlockedError) return reply.code(409).send({ error: err.message, code: BLOCKED_BY_LOGIN })
+        return reply.code(400).send({ error: errorMessage(err) })
+      }
+    }
   )
+
+  // El usuario dice que un pedido de login ya no hace falta.
+  app.post<{ Params: { id: string } }>("/api/login-requests/:id/dismiss", (req, reply) => guard(reply, () => logins.dismiss(req.params.id)))
 
   app.post<{ Params: { id: string } }>("/api/drafts/:id/discard", (req, reply) =>
     guard(reply, () => orchestration.discardDraft(req.params.id))

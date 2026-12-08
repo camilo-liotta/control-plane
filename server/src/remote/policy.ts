@@ -42,6 +42,7 @@ export const POLICY: Readonly<Record<string, Tier>> = {
   "POST /api/sessions/:id/interrupt": "respond",
   "POST /api/sessions/:id/scheduled/:itemId/cancel": "respond",
   "POST /api/drafts/:id/send": "respond",
+  "POST /api/login-requests/:id/dismiss": "respond",
   "PATCH /api/drafts/:id": "respond",
   "POST /api/drafts/:id/discard": "respond",
   "POST /api/drafts/:id/plan/pause": "respond",

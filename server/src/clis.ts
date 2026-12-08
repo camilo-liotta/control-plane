@@ -602,6 +602,9 @@ export class Clis {
   private cache: { at: number; list: CliInfo[] } | null = null
   private scanning: Promise<CliInfo[]> | null = null
   private jobs = new Map<string, JobRuntime>()
+  /** Lo que se está consultando ahora, por CLI: nunca corren dos consultas del mismo a la vez. */
+  private inspecting = new Map<string, Promise<CliInfo>>()
+  private loginListeners = new Set<(job: CliJob) => void>()
 
   private readonly opts: { onChange?: () => void; platform?: NodeJS.Platform; catalog?: CliSpec[]; usage?: CliUsage }
 
@@ -667,7 +670,7 @@ export class Clis {
   private scan(refresh: boolean): Promise<CliInfo[]> {
     if (!refresh && this.cache && now() - this.cache.at < STATUS_TTL) return Promise.resolve(this.cache.list)
     if (this.scanning) return this.scanning
-    this.scanning = Promise.all(this.catalog.map((spec) => this.inspect(spec)))
+    this.scanning = Promise.all(this.catalog.map((spec) => this.inspectOnce(spec)))
       .then((list) => {
         this.cache = { at: now(), list }
         return list
@@ -676,6 +679,17 @@ export class Clis {
         this.scanning = null
       })
     return this.scanning
+  }
+
+  /** Una consulta por CLI a la vez: quien pide mientras hay una en curso recibe esa. */
+  private inspectOnce(spec: CliSpec): Promise<CliInfo> {
+    const running = this.inspecting.get(spec.id)
+    if (running) return running
+    const p = this.inspect(spec).finally(() => {
+      if (this.inspecting.get(spec.id) === p) this.inspecting.delete(spec.id)
+    })
+    this.inspecting.set(spec.id, p)
+    return p
   }
 
   private async inspect(spec: CliSpec): Promise<CliInfo> {
@@ -782,6 +796,7 @@ export class Clis {
       this.cache = null
       this.opts.onChange?.()
       for (const w of rt.waiters.splice(0)) w(job)
+      if (kind === "login") for (const fn of [...this.loginListeners]) fn(job)
     }
     child.on("error", (err) => end(-1, err.message))
     onFinished(child, (code) => end(code))
@@ -802,10 +817,28 @@ export class Clis {
     return new Promise((resolve) => rt.waiters.push(resolve))
   }
 
-  /** El estado de una credencial, consultado de nuevo (después de un login). */
+  /**
+   * El estado de una credencial. Con `refresh` se consulta de nuevo solo ese CLI (no todo el catálogo) y el
+   * resultado reemplaza al de la vista en caché.
+   */
   async credential(id: string, index = 0, refresh = false): Promise<{ cli: CliInfo; credential: CliCredential | null } | null> {
-    const cli = (await this.scan(refresh)).find((c) => c.id === id)
+    if (refresh) {
+      const spec = this.catalog.find((c) => c.id === id)
+      if (!spec) return null
+      // Una consulta que ya estaba en curso pudo empezar antes del cambio que se quiere ver (un login): se espera y se hace otra.
+      await this.inspecting.get(id)?.catch(() => {})
+      const cli = await this.inspectOnce(spec)
+      if (this.cache) this.cache = { ...this.cache, list: this.cache.list.map((c) => (c.id === id ? cli : c)) }
+      return { cli, credential: cli.credentials[index] ?? null }
+    }
+    const cli = (await this.scan(false)).find((c) => c.id === id)
     return cli ? { cli, credential: cli.credentials[index] ?? null } : null
+  }
+
+  /** Avisa cada vez que termina un login (bien o mal), con el job ya cerrado. Devuelve cómo dejar de escuchar. */
+  onLoginDone(fn: (job: CliJob) => void): () => void {
+    this.loginListeners.add(fn)
+    return () => this.loginListeners.delete(fn)
   }
 
   /** Los del catálogo, para reconocer de qué CLI habla una tarea. */

@@ -240,6 +240,7 @@ describe("las listas exactas de cada nivel (R4.4, R5.1)", () => {
         "POST /api/drafts/:id/send",
         "PATCH /api/drafts/:id",
         "POST /api/drafts/:id/discard",
+        "POST /api/login-requests/:id/dismiss",
         "POST /api/drafts/:id/plan/pause",
         "POST /api/drafts/:id/plan/cancel",
         "DELETE /api/projects/:id/afk",

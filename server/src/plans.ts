@@ -4,7 +4,7 @@ import { normalizeSubagents, type Orchestration } from "./orchestration.ts"
 import { withSubagents } from "./prompts.ts"
 import { LimitedError } from "./limit.ts"
 import type { SessionManager, TurnEndInfo } from "./sessions.ts"
-import type { Draft, PlanStep, PlanStepState, ReportStatus, SessionStatus } from "./shared/types.ts"
+import type { Draft, LoginNeed, PlanStep, PlanStepState, ReportStatus, SessionStatus } from "./shared/types.ts"
 import { errorMessage, now, sanitizeSessionName, shortId } from "./util.ts"
 import { assertNotReserved } from "./names.ts"
 
@@ -153,7 +153,7 @@ export class Plans {
   /** propose_plan: un plan para una sesión existente o para una nueva. */
   propose(
     orch: SessionRecord,
-    input: { session?: string; newSession?: { name: string; role: string }; title: string; steps: StepInput[]; hold?: boolean }
+    input: { session?: string; newSession?: { name: string; role: string }; title: string; steps: StepInput[]; hold?: boolean; needsLogin?: LoginNeed[] }
   ): string {
     let target: SessionRecord | null = null
     let newSession: Draft["newSession"] = null
@@ -203,11 +203,13 @@ export class Plans {
       revises: null,
       hold: input.hold === true,
       sentBy: null,
+      needsLogin: input.needsLogin ?? [],
+      blockedBy: [],
     }
     this.db.insertDraft(d)
     this.o.broadcastDraft(d.id)
     this.o.broadcastProject(orch.projectId)
-    return `Plan ${d.id} creado para ${target?.name ?? `la sesión nueva ${newSession!.name}`}: ${steps.length} pasos. Queda en preparación hasta que termines el turno; ${this.o.releaseNote(orch.projectId, d, !!newSession)}. Una vez aprobado avanza solo: te llega un resultado cuando termina o si se frena.`
+    return `Plan ${d.id} creado para ${target?.name ?? `la sesión nueva ${newSession!.name}`}: ${steps.length} pasos. Queda en preparación hasta que termines el turno; ${this.o.releaseNote(orch.projectId, d, !!newSession)}.${this.o.loginNote(d.id)} Una vez aprobado avanza solo: te llega un resultado cuando termina o si se frena.`
   }
 
   /**
@@ -215,11 +217,12 @@ export class Plans {
    * propuesta nueva que cambia los pasos que faltan (vuelve a pasar por el usuario). `steps` son,
    * en ese caso, solo los que faltan: los hechos quedan como están.
    */
-  update(orch: SessionRecord, d: Draft, input: { title?: string; steps?: StepInput[]; hold?: boolean }): string {
+  update(orch: SessionRecord, d: Draft, input: { title?: string; steps?: StepInput[]; hold?: boolean; needsLogin?: LoginNeed[] }): string {
     if (d.state === "staged" || d.state === "ready") {
       const patch: Partial<Draft> = { state: "staged", updatedAt: now(), revision: d.revision + 1 }
       if (input.title !== undefined) patch.title = input.title.trim() || d.title
       if (input.hold !== undefined) patch.hold = input.hold
+      if (input.needsLogin !== undefined) patch.needsLogin = input.needsLogin
       if (input.steps !== undefined) {
         if (d.revises) {
           const plan = this.db.getDraft(d.revises)
@@ -248,7 +251,7 @@ export class Plans {
     // Si ya hay una propuesta de cambio abierta para este plan, se actualiza esa.
     const open = this.db.listDrafts({ projectId: d.projectId, states: ["staged", "ready"] }).find((x) => x.revises === d.id)
     if (open) {
-      this.db.updateDraft(open.id, { steps, title: input.title?.trim() || open.title, state: "staged", updatedAt: now(), revision: open.revision + 1, ...(input.hold !== undefined ? { hold: input.hold } : {}) })
+      this.db.updateDraft(open.id, { steps, title: input.title?.trim() || open.title, state: "staged", updatedAt: now(), revision: open.revision + 1, ...(input.hold !== undefined ? { hold: input.hold } : {}), ...(input.needsLogin !== undefined ? { needsLogin: input.needsLogin } : {}) })
       this.o.broadcastDraft(open.id)
       this.o.broadcastProject(d.projectId)
       return `Actualicé la propuesta ${open.id}, que cambia los pasos del plan ${d.id}. ${this.o.releaseNote(d.projectId, { hold: input.hold ?? open.hold }, false)}; al aprobarla, el plan sigue desde el paso ${kept.length + 1}.`
@@ -271,6 +274,9 @@ export class Plans {
       revises: d.id,
       hold: input.hold === true,
       sentBy: null,
+      // Cambiar los pasos de un plan que ya arrancó no lo frena por los logins con que arrancó.
+      needsLogin: input.needsLogin ?? [],
+      blockedBy: [],
     }
     this.db.insertDraft(rev)
     this.o.broadcastDraft(rev.id)

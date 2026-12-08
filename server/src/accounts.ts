@@ -9,7 +9,7 @@ import { childEnv } from "./claude/env.ts"
 import { config } from "./config.ts"
 import type { AccountRecord, Db } from "./db.ts"
 import { detectEngram, type EngramDeps } from "./engram.ts"
-import type { Account, AccountAuth, AccountLimit, EngramStatus, UsageInfo } from "./shared/types.ts"
+import type { Account, AccountAuth, AccountLimit, CliAuthState, EngramStatus, UsageInfo } from "./shared/types.ts"
 import { errorMessage, now, shortId } from "./util.ts"
 
 const run = promisify(execFile)
@@ -163,6 +163,16 @@ export class Accounts {
     }
     this.auth.set(a.id, { at: now(), value })
     return value
+  }
+
+  /**
+   * Si la cuenta tiene login: logueada → "ok", sin login → "logged_out", no se pudo saber → "unknown".
+   * `force` vuelve a preguntarle a `claude auth status` en vez de usar lo que se cacheó hace menos de un minuto.
+   */
+  async loginState(a: AccountRecord, force = false): Promise<CliAuthState> {
+    const s = await this.authStatus(a, force)
+    if (s.loggedIn) return "ok"
+    return s.error ? "unknown" : "logged_out"
   }
 
   /** Lo que informa una sesión al arrancar (más fresco que auth status). */

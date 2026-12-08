@@ -17,6 +17,8 @@ import type {
   SessionLimit,
   UsageInfo,
   Draft,
+  LoginNeed,
+  LoginRequest,
   DraftKind,
   PlanState,
   PlanStep,
@@ -473,6 +475,22 @@ const MIGRATIONS: string[] = [
   );
   CREATE INDEX remote_audit_at ON remote_audit(at);
   `,
+  // Pedidos de login hechos desde el chat (request_login) y propuestas frenadas por un login (needs_login: JSON de LoginNeed[]).
+  `
+  CREATE TABLE login_requests (
+    id TEXT PRIMARY KEY,
+    project_id TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    cli TEXT NOT NULL,
+    credential INTEGER NOT NULL DEFAULT 0,
+    why TEXT,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at INTEGER NOT NULL,
+    done_at INTEGER
+  );
+  CREATE INDEX login_requests_project ON login_requests(project_id, status);
+  ALTER TABLE drafts ADD COLUMN needs_login TEXT;
+  `,
 ]
 
 /** Un dispositivo emparejado (la fila de remote_devices; el hash es de la cookie, nunca la cookie). */
@@ -744,6 +762,32 @@ function toDraft(r: Row): Draft {
     revises: str(r.revises),
     hold: bool(r.hold),
     sentBy: r.sent_by === "user" || r.sent_by === "afk" ? r.sent_by : null,
+    needsLogin: parseNeeds(r.needs_login),
+    blockedBy: [],
+  }
+}
+
+function parseNeeds(v: unknown): LoginNeed[] {
+  if (v === null || v === undefined) return []
+  try {
+    const list = JSON.parse(String(v)) as unknown
+    if (!Array.isArray(list)) return []
+    return list.flatMap((n: Partial<LoginNeed>) => (typeof n?.cli === "string" ? [{ cli: n.cli, credential: Number(n.credential) || 0 }] : []))
+  } catch {
+    return []
+  }
+}
+
+function toLoginRequest(r: Row): Omit<LoginRequest, "state"> {
+  return {
+    id: String(r.id),
+    projectId: String(r.project_id),
+    sessionId: String(r.session_id),
+    need: { cli: String(r.cli), credential: Number(r.credential) || 0 },
+    why: str(r.why),
+    status: String(r.status) as LoginRequest["status"],
+    createdAt: Number(r.created_at),
+    doneAt: num(r.done_at),
   }
 }
 
@@ -936,6 +980,7 @@ const DRAFT_COLUMNS: Partial<Record<keyof Draft, string>> = {
   revises: "revises",
   hold: "hold",
   sentBy: "sent_by",
+  needsLogin: "needs_login",
 }
 
 const REPORT_COLUMNS: Partial<Record<keyof Report, string>> = {
@@ -968,6 +1013,12 @@ function restrict(file: string) {
 
 export class Db {
   private db: DatabaseSync
+  /** Completa lo que se calcula al leer una propuesta (qué logins la frenan). Lo pone el módulo de logins. */
+  private enrichDraft: (d: Draft) => Draft = (d) => d
+
+  setDraftEnricher(fn: (d: Draft) => Draft) {
+    this.enrichDraft = fn
+  }
 
   constructor(file: string) {
     fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
@@ -1510,6 +1561,7 @@ export class Db {
       this.db.prepare(`DELETE FROM session_fingerprints WHERE session_id IN (${sessionIds})`).run(id)
       this.db.prepare(`DELETE FROM held_messages WHERE session_id IN (${sessionIds})`).run(id)
       this.db.prepare("DELETE FROM user_tasks WHERE project_id = ?").run(id)
+      this.db.prepare("DELETE FROM login_requests WHERE project_id = ?").run(id)
       this.db.prepare("DELETE FROM credentials WHERE environment_id IN (SELECT id FROM environments WHERE project_id = ?)").run(id)
       this.db.prepare("DELETE FROM environments WHERE project_id = ?").run(id)
       this.db.prepare("DELETE FROM apps WHERE project_id = ?").run(id)
@@ -1789,8 +1841,8 @@ export class Db {
       .prepare(
         `INSERT INTO drafts (id, project_id, kind, target_session_id, new_session, title, prompt, state,
           created_by, created_at, updated_at, decided_at, edited, revision, subagents, fresh,
-          model, effort, steps, plan_state, current_step, plan_note, revises, hold, sent_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          model, effort, steps, plan_state, current_step, plan_note, revises, hold, sent_by, needs_login)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         d.id,
@@ -1817,7 +1869,8 @@ export class Db {
         d.planNote,
         d.revises,
         d.hold ? 1 : 0,
-        d.sentBy
+        d.sentBy,
+        d.needsLogin.length ? JSON.stringify(d.needsLogin) : null
       )
   }
 
@@ -1832,7 +1885,7 @@ export class Db {
 
   getDraft(id: string): Draft | null {
     const r = this.db.prepare("SELECT * FROM drafts WHERE id = ?").get(id) as Row | undefined
-    return r ? toDraft(r) : null
+    return r ? this.enrichDraft(toDraft(r)) : null
   }
 
   listDrafts(opts: { projectId?: string; states?: DraftState[]; sinceDecided?: number } = {}): Draft[] {
@@ -1851,7 +1904,7 @@ export class Db {
       params.push(opts.sinceDecided)
     }
     const sql = `SELECT * FROM drafts ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY created_at`
-    return (this.db.prepare(sql).all(...params) as Row[]).map(toDraft)
+    return (this.db.prepare(sql).all(...params) as Row[]).map((r) => this.enrichDraft(toDraft(r)))
   }
 
   /** Borradores abiertos más los decididos en las últimas horas (para la UI). */
@@ -1862,7 +1915,39 @@ export class Db {
           "SELECT * FROM drafts WHERE state IN ('staged', 'ready') OR decided_at > ? ORDER BY created_at"
         )
         .all(sinceMs) as Row[]
-    ).map(toDraft)
+    ).map((r) => this.enrichDraft(toDraft(r)))
+  }
+
+  // ---------------------------------------------------------- login requests
+
+  insertLoginRequest(r: Omit<LoginRequest, "state">) {
+    this.db
+      .prepare("INSERT INTO login_requests (id, project_id, session_id, cli, credential, why, status, created_at, done_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(r.id, r.projectId, r.sessionId, r.need.cli, r.need.credential, r.why, r.status, r.createdAt, r.doneAt)
+  }
+
+  updateLoginRequest(id: string, patch: { status?: LoginRequest["status"]; doneAt?: number | null }) {
+    const sets: string[] = []
+    const vals: SqlValue[] = []
+    if (patch.status !== undefined) (sets.push("status = ?"), vals.push(patch.status))
+    if (patch.doneAt !== undefined) (sets.push("done_at = ?"), vals.push(patch.doneAt))
+    if (sets.length) this.db.prepare(`UPDATE login_requests SET ${sets.join(", ")} WHERE id = ?`).run(...vals, id)
+  }
+
+  getLoginRequest(id: string): Omit<LoginRequest, "state"> | null {
+    const r = this.db.prepare("SELECT * FROM login_requests WHERE id = ?").get(id) as Row | undefined
+    return r ? toLoginRequest(r) : null
+  }
+
+  /** Los pendientes y los que se cerraron desde `closedSince`. */
+  listLoginRequests(opts: { projectId?: string; closedSince?: number } = {}): Omit<LoginRequest, "state">[] {
+    const since = opts.closedSince ?? 0
+    const rows = (
+      opts.projectId
+        ? this.db.prepare("SELECT * FROM login_requests WHERE project_id = ? AND (status = 'pending' OR done_at >= ?) ORDER BY created_at").all(opts.projectId, since)
+        : this.db.prepare("SELECT * FROM login_requests WHERE status = 'pending' OR done_at >= ? ORDER BY created_at").all(since)
+    ) as Row[]
+    return rows.map(toLoginRequest)
   }
 
   // ------------------------------------------------------------- attachments

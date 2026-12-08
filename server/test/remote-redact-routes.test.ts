@@ -31,6 +31,7 @@ function deps(repoPath: string): Partial<RoutesDeps> {
     accounts: { list: () => [], view: (a: unknown) => a },
     compaction: { list: () => [] },
     tasks: { list: () => [] },
+    logins: { list: () => [] },
     environments: { list: () => [] },
     apps: { all: () => [] },
     overview: { get: async () => ({ projectId: "p1", repos: [{ path: repoPath, name: "r", branch: "main" }], sessions: 1 }) },
