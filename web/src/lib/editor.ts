@@ -60,5 +60,13 @@ export function useOpenInEditor(projectId: string) {
       toast.error("No se pudo abrir en el editor", { description: err instanceof Error ? err.message : String(err) })
     }
   }
-  return { open, can, name, label: `Abrir en ${name}` }
+  /** Un archivo del proyecto (ruta relativa), no la carpeta. */
+  const openFile = async (path: string) => {
+    try {
+      await api.openPath(projectId, path)
+    } catch (err) {
+      toast.error("No se pudo abrir en el editor", { description: err instanceof Error ? err.message : String(err) })
+    }
+  }
+  return { open, openFile, can, name, label: `Abrir en ${name}` }
 }

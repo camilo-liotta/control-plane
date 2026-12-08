@@ -20,8 +20,8 @@ export function routeIds(location: string): { projectId: string | null; sessionI
   return { projectId: m?.[1] ?? null, sessionId: m?.[2] ?? null }
 }
 
-/** Algo abierto encima (diálogo, menú, lista): un Esc es para cerrarlo, no para interrumpir. */
-const overlayOpen = () => document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]') !== null
+/** Algo abierto encima (diálogo, menú, lista): un Esc es para cerrarlo, no para interrumpir. Las ventanas flotantes (no modales) no cuentan. */
+const overlayOpen = () => document.querySelector('[role="dialog"]:not([aria-modal="false"]), [role="alertdialog"], [role="menu"], [role="listbox"]') !== null
 
 /**
  * Los atajos globales (ver shared/shortcuts.ts). Escucha en `window` en la fase de burbuja: lo que
