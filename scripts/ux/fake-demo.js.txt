@@ -29,6 +29,25 @@
     result({})
     continue
   }
+  // "SECRETOS [comando]": pide valores por el request_secrets real del MCP (la tarjeta de la web). El segundo destino de la
+  // clave de Stripe es un comando (por defecto `cat > "$CP_SECRET_OUT"`-like: pasale el tuyo después de SECRETOS).
+  if (text.startsWith("SECRETOS")) {
+    const cmd = text.slice(8).trim() || "gcloud secrets versions add stripe-key --data-file=-"
+    const input = { title: "Cargar las claves de Stripe", why: "Para cobrar en producción. Las creás en https://dashboard.stripe.com/apikeys", fields: [{ key: "STRIPE_SECRET_KEY", label: "Clave secreta de Stripe", hint: "Empieza con sk_live_. Está en https://dashboard.stripe.com/apikeys", pattern: "^sk_(live|test)_[A-Za-z0-9]+$", targets: [{ kind: "env", path: "server/.env" }, { kind: "command", command: cmd, input: "stdin" }] }, { key: "WEBHOOK_SIGNING_SECRET", generate: true, targets: [{ kind: "env", path: ".env" }] }] }
+    const at = args.indexOf("--mcp-config")
+    const cfg = at >= 0 ? (args[at + 1].trim().startsWith("{") ? args[at + 1] : (await import("node:fs")).readFileSync(args[at + 1], "utf8")) : null
+    const url = cfg ? JSON.parse(cfg).mcpServers?.["control-plane"]?.url : null
+    let res = "Sin MCP"
+    if (url) {
+      const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "request_secrets", arguments: input } }) }).catch(() => null)
+      const j = r ? await r.json().catch(() => null) : null
+      res = j?.result?.content?.[0]?.text ?? "Sin respuesta"
+    }
+    toolCall("mcp__control-plane__request_secrets", input, res)
+    say("Te pedí las claves en una tarjeta.")
+    result({})
+    continue
+  }
   if (text.startsWith("MUERE")) { process.stderr.write("Error: API Error: 529 Overloaded\n"); process.exit(3) }
   if (text.startsWith("PERMISO")) {
     out({ type: "control_request", request_id: "p-" + Math.random().toString(36).slice(2), request: { subtype: "can_use_tool", tool_name: "Bash", tool_use_id: "toolu_p1", input: { command: "npm run db:migrate -- --env staging", description: "Correr las migraciones en staging" } } })

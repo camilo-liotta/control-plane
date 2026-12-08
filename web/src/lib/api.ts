@@ -5,6 +5,7 @@ import type {
   Account,
   EnvFile,
   EnvFileContent,
+  SecretRequest,
   AppSettings,
   HeldMessage,
   AppInput,
@@ -255,6 +256,8 @@ export const api = {
     request<{ diff: boolean }>("POST", `/api/sessions/${id}/open-file`, { path, side }),
   editor: () => request<EditorSettings>("GET", "/api/editor"),
   openProjectInEditor: (projectId: string, path?: string) => request<{ dir: string }>("POST", `/api/projects/${projectId}/open-in-editor`, { path }),
+  submitSecretRequest: (id: string, values: Record<string, string>) => request<SecretRequest>("POST", `/api/secret-requests/${id}/submit`, { values }),
+  dismissSecretRequest: (id: string) => request<SecretRequest>("POST", `/api/secret-requests/${id}/dismiss`),
   envFiles: (projectId: string) => request<{ files: EnvFile[] }>("GET", `/api/projects/${projectId}/env-files`),
   envFile: (projectId: string, path: string) => request<EnvFileContent>("GET", `/api/projects/${projectId}/env-files/content?path=${encodeURIComponent(path)}`),
   saveEnvFile: (projectId: string, path: string, text: string, baseHash: string) =>

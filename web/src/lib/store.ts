@@ -8,6 +8,7 @@ import type {
   CompactionState,
   Draft,
   LoginRequest,
+  SecretRequest,
   UserTask,
   Environment,
   Meta,
@@ -41,6 +42,7 @@ interface State {
   tasks: Record<string, UserTask>
   /** Pedidos de login hechos desde el chat (request_login), por id "lr_…": pendientes y cerrados hace poco. */
   loginRequests: Record<string, LoginRequest>
+  secretRequests: Record<string, SecretRequest>
   /** Entornos con sus credenciales (sin los secretos: se piden aparte). */
   environments: Record<string, Environment>
   /** Las apps levantables de cada proyecto, por id de proyecto. */
@@ -96,6 +98,7 @@ export const useStore = create<State>((set, get) => ({
   drafts: {},
   tasks: {},
   loginRequests: {},
+  secretRequests: {},
   environments: {},
   apps: {},
   reports: {},
@@ -129,6 +132,7 @@ export const useStore = create<State>((set, get) => ({
           drafts: byId(snapshot.drafts),
           tasks: byId(snapshot.tasks ?? []),
           loginRequests: byId(snapshot.loginRequests ?? []),
+          secretRequests: byId(snapshot.secretRequests ?? []),
           environments: byId(snapshot.environments ?? []),
           apps: groupApps(snapshot.apps ?? []),
           reports: byId(snapshot.reports),
@@ -167,6 +171,7 @@ export const useStore = create<State>((set, get) => ({
             drafts: keep(s.drafts),
             tasks: keep(s.tasks),
             loginRequests: keep(s.loginRequests),
+            secretRequests: keep(s.secretRequests),
             environments: keep(s.environments),
             apps: Object.fromEntries(Object.entries(s.apps).filter(([pid]) => pid !== msg.id)),
             reports: keep(s.reports),
@@ -235,6 +240,9 @@ export const useStore = create<State>((set, get) => ({
         break
       case "task":
         set((s) => ({ tasks: { ...s.tasks, [msg.task.id]: msg.task } }))
+        break
+      case "secret_request":
+        set((s) => ({ secretRequests: { ...s.secretRequests, [msg.request.id]: msg.request } }))
         break
       case "login_request":
         set((s) => ({ loginRequests: { ...s.loginRequests, [msg.request.id]: msg.request } }))

@@ -55,11 +55,15 @@ const COMMANDS = [
   { name: "release-notes", description: "Escribe las notas de la versión a partir de los commits", argumentHint: "[desde]", builtin: false },
 ]
 must(
-  `  if (msg.type === "control_request") {
-    out({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: {} } })`,
-  `  if (msg.type === "control_request") {
-    const extra = msg.request?.subtype === "side_question" ? { response: ${JSON.stringify(DRAFT)} } : msg.request?.subtype === "initialize" ? { commands: ${JSON.stringify(COMMANDS)}, models: ${JSON.stringify(MODELS)} } : {}
-    out({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: extra } })`
+  `    out({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: {} } })
+    continue
+  }
+  if (msg.type !== "user") continue`,
+  `    const extra = msg.request?.subtype === "side_question" ? { response: ${JSON.stringify(DRAFT)} } : msg.request?.subtype === "initialize" ? { commands: ${JSON.stringify(COMMANDS)}, models: ${JSON.stringify(MODELS)} } : {}
+    out({ type: "control_response", response: { subtype: "success", request_id: msg.request_id, response: extra } })
+    continue
+  }
+  if (msg.type !== "user") continue`
 )
 const DEMO = fs.readFileSync(new URL("./fake-demo.js.txt", import.meta.url), "utf8")
 must('  // "PREGUNTA": pide contestar', DEMO + '  // "PREGUNTA": pide contestar')
