@@ -11,6 +11,7 @@ import { Db, defaultSettings, type SessionRecord } from "../src/db.ts"
 import { Hub } from "../src/hub.ts"
 import { LoginWatch, loginContinuePrompt, startAccountLogin } from "../src/login-watch.ts"
 import { Orchestration } from "../src/orchestration.ts"
+import { UserTasks } from "../src/user-tasks.ts"
 import { SessionManager } from "../src/sessions.ts"
 import type { ServerMessage } from "../src/shared/types.ts"
 import { writeFakeClaude } from "./fake-claude.ts"
@@ -262,6 +263,24 @@ describe("login perdido: reconocerlo, frenar la sesión y retomarla cuando vuelv
     await sleep(500)
     assert.equal(continuations().length, 0)
     assert.ok(accounts.expiredInfo("acc"))
+  })
+
+  it("una tarea para vos con cli «claude» loguea la cuenta del proyecto y se cierra sola si sale bien", async () => {
+    const a = create("UNA")
+    await lose(a)
+    const tasks = new UserTasks({ db, hub, sessions, clis, accounts })
+    try {
+      const { task } = tasks.create("p1", { title: "Reautenticar Claude Code", steps: ["Tocá el botón"], cli: { id: "claude" } }, db.getSession(a.id)!)
+      assert.equal(task.cli?.id, "claude")
+      const job = tasks.loginFromTask(task.id)
+      assert.deepEqual([job.cliId, job.accountId], ["claude", "acc"])
+      await until(() => clis.job(job.id).urls.length > 0)
+      clis.answer(job.id, "codigo-de-prueba")
+      await until(() => tasks.get(task.id)!.status === "done", "la tarea se cerró sola")
+      await until(() => continuations().length === 1, "y la sesión siguió")
+    } finally {
+      tasks.dispose()
+    }
   })
 
   it("detener la sesión a mano la saca de la espera, y archivarla la limpia", async () => {

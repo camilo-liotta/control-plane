@@ -261,7 +261,7 @@ async function main() {
     },
   })
   const clis = new Clis({ onChange: () => hub.broadcast({ type: "clis_changed" }), usage })
-  const tasks = new UserTasks({ db, hub, sessions, clis })
+  const tasks = new UserTasks({ db, hub, sessions, clis, accounts })
   // Los logins que piden las sesiones o que frenan propuestas, con el sondeo que los renueva.
   const logins = new Logins({ db, hub, sessions, clis, accounts, tasks, orchestration })
   // Un login de Claude Code que termina (bien o mal): se consulta de nuevo la cuenta y, si volvió, las sesiones frenadas siguen.

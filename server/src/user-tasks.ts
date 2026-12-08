@@ -1,7 +1,9 @@
+import type { Accounts } from "./accounts.ts"
 import type { Clis, CliSpec } from "./clis.ts"
 import type { Db, SessionRecord } from "./db.ts"
 import type { Hub } from "./hub.ts"
 import type { LoginHook } from "./logins.ts"
+import { startAccountLogin } from "./login-watch.ts"
 import type { SessionManager } from "./sessions.ts"
 import { compareTasks, normalizeTags } from "./shared/task-order.ts"
 import type { CliJob, UserTask, UserTaskCli, UserTaskStatus } from "./shared/types.ts"
@@ -110,7 +112,7 @@ function cleanPriority(v: number | null | undefined): number | null {
 const lastLine = (out: string) => oneLine(out.trim().split("\n").filter((l) => l.trim()).at(-1) ?? "", 160)
 
 export class UserTasks {
-  private deps: { db: Db; hub: Hub; sessions: SessionManager; clis?: Clis }
+  private deps: { db: Db; hub: Hub; sessions: SessionManager; clis?: Clis; accounts?: Accounts }
   private timer: NodeJS.Timeout
   /** El sondeo de logins (lo pone Logins): se despierta cuando hay una tarea con `cli`. */
   private logins: LoginHook | null = null
@@ -119,7 +121,7 @@ export class UserTasks {
     this.logins = l
   }
 
-  constructor(deps: { db: Db; hub: Hub; sessions: SessionManager; clis?: Clis }) {
+  constructor(deps: { db: Db; hub: Hub; sessions: SessionManager; clis?: Clis; accounts?: Accounts }) {
     this.deps = deps
     this.timer = setInterval(() => this.remind(), 60_000)
     this.timer.unref?.()
@@ -316,7 +318,7 @@ export class UserTasks {
     if (!task) throw new Error(`No existe la tarea ${id}`)
     if (task.status !== "open") throw new Error("La tarea ya está cerrada")
     if (!task.cli) throw new Error("Esta tarea no es de loguear un CLI")
-    if (task.cli.id === "claude") throw new Error("El login de Claude Code se hace con la cuenta del proyecto (POST /api/accounts/:id/login)")
+    if (task.cli.id === "claude") return this.claudeLoginFromTask(task)
     const cli = task.cli
     const job = clis.login(cli.id, cli.credential)
     void clis.whenDone(job.id).then(async (end) => {
@@ -336,6 +338,32 @@ export class UserTasks {
           : `el login terminó con error${end.exitCode !== null ? ` (código ${end.exitCode})` : ""}${lastLine(end.output) ? `: ${lastLine(end.output)}` : ""}`
       this.deps.db.updateTask(id, { note: oneLine(`${CLI_FAILED_NOTE} ${why}`, 400), updatedAt: now() })
       this.broadcast(id)
+    })
+    return job
+  }
+
+  /**
+   * El login de Claude Code desde la tarea: el de la cuenta del proyecto (`claude auth login` con su entorno). Si sale bien y la
+   * cuenta queda logueada, la tarea se cierra sola. (Que las sesiones frenadas sigan lo hace login-watch.ts.)
+   */
+  private claudeLoginFromTask(task: UserTask): CliJob {
+    const { clis, accounts } = this.deps
+    if (!clis || !accounts) throw new Error("Las cuentas no están disponibles")
+    const a = accounts.forProject(task.projectId)
+    const job = startAccountLogin(clis, accounts, a)
+    void clis.whenDone(job.id).then(async (end) => {
+      const fresh = this.deps.db.getTask(task.id)
+      if (!fresh || fresh.status !== "open") return
+      const auth = end.status === "done" ? await accounts.authStatus(a, true).catch(() => null) : null
+      if (this.deps.db.getTask(task.id)?.status !== "open") return
+      if (end.status === "done" && auth?.loggedIn) {
+        this.update(task.id, { status: "done", note: CLI_DONE_NOTE }, "user", { notify: true })
+        this.deps.hub.broadcast({ type: "toast", level: "success", event: "task", title: "Tarea hecha", body: `${task.title}: ${CLI_DONE_NOTE.toLowerCase()}.`, projectId: task.projectId })
+        return
+      }
+      const why = end.status === "done" ? "el login terminó, pero Claude Code sigue sin sesión" : `el login terminó con error${end.exitCode !== null ? ` (código ${end.exitCode})` : ""}${lastLine(end.output) ? `: ${lastLine(end.output)}` : ""}`
+      this.deps.db.updateTask(task.id, { note: oneLine(`${CLI_FAILED_NOTE} ${why}`, 400), updatedAt: now() })
+      this.broadcast(task.id)
     })
     return job
   }
