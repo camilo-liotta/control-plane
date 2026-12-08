@@ -11,8 +11,11 @@ const SUMMARY_MAX = 300
 /** Una tarea como se guarda: lo que se muestra más lo que solo sabe el server. */
 export interface BackgroundRecord extends BackgroundTask {
   runId: string | null
-  /** El id de la conversación de Claude Code con la que corrió (va en la ruta de su salida). */
-  claudeSessionId: string | null
+  /**
+   * Los ids de conversación que pueden estar en la ruta de su salida: Claude Code la deja en la carpeta del id con el que
+   * arrancó el proceso (no cambia con /clear, aunque el stream pase a otro id) y, por las dudas, el del stream al arrancar la tarea.
+   */
+  claudeSessionIds: string[]
   /** Cuándo arrancó el proceso de la sesión que la lanzó: si hoy es otro, la tarea murió con aquel. */
   runtimeStartedAt: number
   /** La ruta de la salida que informó Claude Code. No se manda a la web. */
@@ -57,7 +60,7 @@ const kindOf = (taskType: string, call?: BackgroundCall): BackgroundTask["kind"]
 export class BackgroundTasks {
   private cache = new Map<string, Map<string, BackgroundRecord>>()
   /** Las que arrancaron en primer plano: no cuentan hasta que pasen a segundo plano. */
-  private foreground = new Map<string, Map<string, BgAction<"bg_started"> & { runtimeStartedAt: number; call?: BackgroundCall }>>()
+  private foreground = new Map<string, Map<string, BgAction<"bg_started"> & { runtimeStartedAt: number; taskSessionId: string | null; call?: BackgroundCall }>>()
   private store: BackgroundStore
   private clock: () => number
 
@@ -106,14 +109,14 @@ export class BackgroundTasks {
       stopRequestedAt: null,
       hasOutput: true,
       runId: null,
-      claudeSessionId: null,
+      claudeSessionIds: [],
       runtimeStartedAt,
       outputFile: null,
     }
   }
 
   /** `task_started`. Devuelve true si cambió lo que se muestra. */
-  started(sessionId: string, a: BgAction<"bg_started">, ctx: { runtimeStartedAt: number; call?: BackgroundCall }): boolean {
+  started(sessionId: string, a: BgAction<"bg_started">, ctx: { runtimeStartedAt: number; taskSessionId: string | null; call?: BackgroundCall }): boolean {
     if (a.ambient || a.taskType === "local_agent") return false
     if (!a.isBackgrounded && !this.tasks(sessionId).has(a.taskId)) {
       let fg = this.foreground.get(sessionId)
@@ -121,10 +124,10 @@ export class BackgroundTasks {
       fg.set(a.taskId, { ...a, ...ctx })
       return false
     }
-    return this.register(sessionId, a, ctx.runtimeStartedAt, ctx.call)
+    return this.register(sessionId, a, ctx.runtimeStartedAt, ctx.taskSessionId, ctx.call)
   }
 
-  private register(sessionId: string, a: BgAction<"bg_started">, runtimeStartedAt: number, call?: BackgroundCall): boolean {
+  private register(sessionId: string, a: BgAction<"bg_started">, runtimeStartedAt: number, taskSessionId: string | null, call?: BackgroundCall): boolean {
     const known = this.tasks(sessionId).get(a.taskId)
     // El aviso de lista puede llegar antes que el task_started: este completa lo que aquel no sabía.
     const rec = known ?? this.fresh(a, runtimeStartedAt, call)
@@ -134,7 +137,7 @@ export class BackgroundTasks {
     if (call && !rec.command) rec.command = scrubSecrets(oneLine(str(call.input.command), COMMAND_MAX)) || null
     rec.toolUseId = a.toolUseId ?? rec.toolUseId
     rec.runId = a.runId ?? rec.runId
-    rec.claudeSessionId = a.claudeSessionId ?? rec.claudeSessionId
+    for (const id of [taskSessionId, a.claudeSessionId]) if (id && !rec.claudeSessionIds.includes(id)) rec.claudeSessionIds.push(id)
     this.put(sessionId, rec)
     return true
   }
@@ -146,7 +149,7 @@ export class BackgroundTasks {
       const fg = this.foreground.get(sessionId)?.get(a.taskId)
       if (fg) {
         this.foreground.get(sessionId)!.delete(a.taskId)
-        changed = this.register(sessionId, { ...fg, isBackgrounded: true }, fg.runtimeStartedAt, fg.call)
+        changed = this.register(sessionId, { ...fg, isBackgrounded: true }, fg.runtimeStartedAt, fg.taskSessionId, fg.call)
       }
     }
     this.foreground.get(sessionId)?.delete(a.taskId)
@@ -184,15 +187,26 @@ export class BackgroundTasks {
   }
 
   /** `background_tasks_changed`: lo que no está en la lista ya no corre; lo que está y no se conocía, sí. */
-  list(sessionId: string, a: BgAction<"bg_list">, ctx: { runtimeStartedAt: number }): boolean {
+  list(sessionId: string, a: BgAction<"bg_list">, ctx: { runtimeStartedAt: number; taskSessionId?: string | null }): boolean {
     let changed = false
     const ids = new Set(a.tasks.map((t) => t.taskId))
     const known = this.tasks(sessionId)
     for (const t of a.tasks) {
-      if (known.has(t.taskId)) continue
+      // Una que se dio por perdida pero Claude Code la sigue listando (este mismo proceso) vuelve a correr.
+      const was = known.get(t.taskId)
+      if (was?.status === "lost" && was.runtimeStartedAt === ctx.runtimeStartedAt) {
+        was.status = "running"
+        was.endedAt = null
+        this.put(sessionId, was)
+        changed = true
+      }
+      if (was) continue
+      // Solo los comandos: los otros tipos (mantenimiento, etc.) se registran con su task_started, que dice si hay que mostrarlos.
+      if (t.taskType !== "local_bash") continue
       const fg = this.foreground.get(sessionId)?.get(t.taskId)
       if (fg) continue // todavía en primer plano: el task_started que sigue la registra con su llamada
       const rec = this.fresh(t, ctx.runtimeStartedAt)
+      if (ctx.taskSessionId) rec.claudeSessionIds.push(ctx.taskSessionId)
       this.put(sessionId, rec)
       changed = true
     }
@@ -204,6 +218,14 @@ export class BackgroundTasks {
       changed = true
     }
     return changed
+  }
+
+  /** El archivo de salida que se encontró (ya validado por resolveOutputFile) para no volver a buscarlo. */
+  rememberOutput(sessionId: string, taskId: string, file: string) {
+    const rec = this.tasks(sessionId).get(taskId)
+    if (!rec || rec.outputFile === file) return
+    rec.outputFile = file
+    this.store.save(sessionId, rec)
   }
 
   /** Un evento de Monitor: una línea que le pasó a la sesión. */
@@ -237,7 +259,7 @@ export class BackgroundTasks {
     const now = this.clock()
     const out: BackgroundTask[] = []
     for (const rec of this.tasks(sessionId).values()) {
-      const { runId: _r, claudeSessionId: _c, runtimeStartedAt, outputFile: _o, ...pub } = rec
+      const { runId: _r, claudeSessionIds: _c, runtimeStartedAt, outputFile: _o, ...pub } = rec
       let view: BackgroundTask = pub
       // Corría con un proceso que ya no es el de la sesión (o ya no hay): no hay quien la corte ni quien avise.
       if (rec.status === "running" && (!live || live.runtimeStartedAt !== runtimeStartedAt)) view = { ...pub, status: "lost", endedAt: pub.lastEventAt ?? pub.startedAt }

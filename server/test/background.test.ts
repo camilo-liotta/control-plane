@@ -32,6 +32,8 @@ class MemoryStore implements BackgroundStore {
   }
 }
 
+const db0 = (store: MemoryStore) => [...store.rows.values()]
+
 /** Un reloj que avanza 1 s por lectura, desde un origen fijo. */
 const ticking = (start = 1_000_000) => {
   let t = start
@@ -43,17 +45,20 @@ function play(msgs: Record<string, unknown>[], tracker: BackgroundTasks, session
   const n = new StreamNormalizer(() => false)
   const calls = new Map<string, BackgroundCall>()
   const seen: Action[] = []
+  // Como el SessionManager: el id con el que habló el proceso por primera vez.
+  let taskSessionId: string | null = null
   for (const msg of msgs) {
     if (msg.sent || msg.type === "control_response") continue
+    if (!taskSessionId && typeof msg.session_id === "string") taskSessionId = msg.session_id
     for (const a of n.handle(msg as never)) {
       seen.push(a)
       if (a.type === "event" && a.event.kind === "tool_use" && (a.event.name === "Bash" || a.event.name === "Monitor")) calls.set(a.event.id, { name: a.event.name, input: a.event.input as Record<string, unknown> })
       else if (a.type === "bg_started") {
         const call = a.toolUseId ? calls.get(a.toolUseId) : undefined
-        tracker.started(sessionId, a, { runtimeStartedAt, call })
+        tracker.started(sessionId, a, { runtimeStartedAt, taskSessionId, call })
       } else if (a.type === "bg_updated") tracker.updated(sessionId, a)
       else if (a.type === "bg_ended") tracker.ended(sessionId, a)
-      else if (a.type === "bg_list") tracker.list(sessionId, a, { runtimeStartedAt })
+      else if (a.type === "bg_list") tracker.list(sessionId, a, { runtimeStartedAt, taskSessionId })
       else if (a.type === "bg_event") tracker.event(sessionId, a.taskId)
     }
   }
@@ -153,7 +158,7 @@ describe("tareas en segundo plano: eventos reales del stream", () => {
     assert.ok(all.every((r) => r.description !== "Wait 15 seconds"))
     // Nada de la ruta de salida llega a la web.
     for (const t of tracker.view("s1", { runtimeStartedAt: 1 })) {
-      assert.ok(!("outputFile" in t) && !("claudeSessionId" in t) && !("runtimeStartedAt" in t) && !("runId" in t))
+      assert.ok(!("outputFile" in t) && !("claudeSessionIds" in t) && !("runtimeStartedAt" in t) && !("runId" in t))
     }
   })
 
@@ -162,7 +167,7 @@ describe("tareas en segundo plano: eventos reales del stream", () => {
     const n = new StreamNormalizer(() => false)
     const feed = (msg: Record<string, unknown>) => {
       for (const a of n.handle(msg as never)) {
-        if (a.type === "bg_started") tracker.started("s1", a, { runtimeStartedAt: 1 })
+        if (a.type === "bg_started") tracker.started("s1", a, { runtimeStartedAt: 1, taskSessionId: "boot" })
         else if (a.type === "bg_updated") tracker.updated("s1", a)
       }
     }
@@ -172,6 +177,24 @@ describe("tareas en segundo plano: eventos reales del stream", () => {
     const [t] = tracker.view("s1", { runtimeStartedAt: 1 })
     assert.equal(t!.description, "build")
     assert.equal(t!.status, "running")
+  })
+
+  it("tras un /clear, Claude Code deja la salida bajo el id del proceso, no el del stream: se guardan los dos", () => {
+    const store = new MemoryStore()
+    const tracker = new BackgroundTasks({ store, now: ticking() })
+    play(fixture("clear"), tracker)
+    const rows = db0(store)
+    assert.equal(rows.length, 2)
+    for (const r of rows) {
+      // La ruta que informó Claude Code está en la carpeta del primer id (el del arranque del proceso).
+      const folder = path.basename(path.dirname(path.dirname(r.outputFile!)))
+      assert.equal(r.claudeSessionIds[0], folder)
+    }
+    // La tarea lanzada después del /clear vio el stream con otro id, y también se guarda.
+    const after = rows.find((r) => r.claudeSessionIds.length === 2)!
+    assert.ok(after)
+    assert.notEqual(after.claudeSessionIds[0], after.claudeSessionIds[1])
+    assert.ok(tracker.view("s1", { runtimeStartedAt: 1 }).every((t) => t.status === "completed"))
   })
 
   it("exitCodeOf lee el código del resumen", () => {
@@ -187,7 +210,7 @@ describe("tareas en segundo plano: eventos reales del stream", () => {
     tracker.started(
       "s1",
       { type: "bg_started", taskId: "t1", runId: null, toolUseId: "u1", taskType: "local_bash", description: "d", isBackgrounded: true, ambient: false, claudeSessionId: "c1" },
-      { runtimeStartedAt: 1, call: { name: "Bash", input: { command: `curl -H "Authorization: ${token}" ${"x".repeat(1000)}` } } }
+      { runtimeStartedAt: 1, taskSessionId: "boot", call: { name: "Bash", input: { command: `curl -H "Authorization: ${token}" ${"x".repeat(1000)}` } } }
     )
     const [t] = tracker.view("s1", { runtimeStartedAt: 1 })
     assert.ok(!t!.command!.includes(token))
@@ -217,7 +240,7 @@ describe("tareas en segundo plano: estados que no llegan por el stream", () => {
   it("una tarea que ya no está en la lista de Claude Code y no avisó queda 'lost'; el aviso que llega después la corrige", () => {
     const tracker = new BackgroundTasks({ store: new MemoryStore(), now: ticking() })
     const start = { type: "bg_started" as const, taskId: "t1", runId: "r", toolUseId: "u1", taskType: "local_bash", description: "d", isBackgrounded: true, ambient: false, claudeSessionId: "c1" }
-    tracker.started("s1", start, { runtimeStartedAt: 1 })
+    tracker.started("s1", start, { runtimeStartedAt: 1, taskSessionId: "boot" })
     assert.equal(tracker.list("s1", { type: "bg_list", tasks: [] }, { runtimeStartedAt: 1 }), true)
     assert.equal(tracker.view("s1", { runtimeStartedAt: 1 })[0]!.status, "lost")
     tracker.ended("s1", { type: "bg_ended", taskId: "t1", toolUseId: "u1", status: "completed", summary: "Background command \"d\" completed (exit code 0)", outputFile: null })
@@ -226,12 +249,34 @@ describe("tareas en segundo plano: estados que no llegan por el stream", () => {
     assert.equal(t!.exitCode, 0)
   })
 
+  it("una dada por perdida que Claude Code sigue listando (mismo proceso) vuelve a correr", () => {
+    const tracker = new BackgroundTasks({ store: new MemoryStore(), now: ticking() })
+    const start = { type: "bg_started" as const, taskId: "t1", runId: "r", toolUseId: "u1", taskType: "local_bash", description: "d", isBackgrounded: true, ambient: false, claudeSessionId: "c1" }
+    tracker.started("s1", start, { runtimeStartedAt: 1, taskSessionId: "boot" })
+    tracker.list("s1", { type: "bg_list", tasks: [] }, { runtimeStartedAt: 1 })
+    assert.equal(tracker.view("s1", { runtimeStartedAt: 1 })[0]!.status, "lost")
+    tracker.list("s1", { type: "bg_list", tasks: [{ taskId: "t1", taskType: "local_bash", description: "d" }] }, { runtimeStartedAt: 1 })
+    const [t] = tracker.view("s1", { runtimeStartedAt: 1 })
+    assert.equal(t!.status, "running")
+    assert.equal(t!.endedAt, null)
+    // La de un proceso anterior, no.
+    tracker.runtimeEnded("s1")
+    tracker.list("s1", { type: "bg_list", tasks: [{ taskId: "t1", taskType: "local_bash", description: "d" }] }, { runtimeStartedAt: 2 })
+    assert.equal(tracker.view("s1", { runtimeStartedAt: 2 })[0]!.status, "lost")
+  })
+
+  it("una tarea que solo aparece en la lista y no es un comando (mantenimiento, otro tipo) no se registra sola", () => {
+    const tracker = new BackgroundTasks({ store: new MemoryStore(), now: ticking() })
+    assert.equal(tracker.list("s1", { type: "bg_list", tasks: [{ taskId: "x", taskType: "dream", description: "limpieza" }] }, { runtimeStartedAt: 1 }), false)
+    assert.equal(tracker.view("s1", { runtimeStartedAt: 1 }).length, 0)
+  })
+
   it("las terminadas se muestran 24 horas; las que corren, siempre", () => {
     let t = 1_000_000
     const tracker = new BackgroundTasks({ store: new MemoryStore(), now: () => t })
     const mk = (taskId: string) => ({ type: "bg_started" as const, taskId, runId: null, toolUseId: null, taskType: "local_bash", description: taskId, isBackgrounded: true, ambient: false, claudeSessionId: "c1" })
-    tracker.started("s1", mk("viva"), { runtimeStartedAt: 1 })
-    tracker.started("s1", mk("vieja"), { runtimeStartedAt: 1 })
+    tracker.started("s1", mk("viva"), { runtimeStartedAt: 1, taskSessionId: "boot" })
+    tracker.started("s1", mk("vieja"), { runtimeStartedAt: 1, taskSessionId: "boot" })
     tracker.ended("s1", { type: "bg_ended", taskId: "vieja", toolUseId: null, status: "completed", summary: null, outputFile: null })
     t += 23 * 3600_000
     assert.equal(tracker.view("s1", { runtimeStartedAt: 1 }).length, 2)
@@ -242,8 +287,8 @@ describe("tareas en segundo plano: estados que no llegan por el stream", () => {
   it("lo ambient (mantenimiento de Claude Code) y los subagentes no se siguen", () => {
     const tracker = new BackgroundTasks({ store: new MemoryStore(), now: ticking() })
     const base = { type: "bg_started" as const, runId: null, toolUseId: null, description: "x", isBackgrounded: true, claudeSessionId: "c1" }
-    assert.equal(tracker.started("s1", { ...base, taskId: "a", taskType: "local_bash", ambient: true }, { runtimeStartedAt: 1 }), false)
-    assert.equal(tracker.started("s1", { ...base, taskId: "b", taskType: "local_agent", ambient: false }, { runtimeStartedAt: 1 }), false)
+    assert.equal(tracker.started("s1", { ...base, taskId: "a", taskType: "local_bash", ambient: true }, { runtimeStartedAt: 1, taskSessionId: "boot" }), false)
+    assert.equal(tracker.started("s1", { ...base, taskId: "b", taskType: "local_agent", ambient: false }, { runtimeStartedAt: 1, taskSessionId: "boot" }), false)
     assert.equal(tracker.view("s1", { runtimeStartedAt: 1 }).length, 0)
   })
 })
@@ -287,7 +332,7 @@ describe("tareas en segundo plano: reconstruidas tras reiniciar el server", () =
     assert.equal(rows.length, 2)
     for (const r of rows) {
       assert.match(r.outputFile!, /\/tasks\/[a-z0-9]+\.output$/)
-      assert.match(r.claudeSessionId!, /^[0-9a-f-]{36}$/)
+      assert.match(r.claudeSessionIds[0]!, /^[0-9a-f-]{36}$/)
     }
     const monitor = new BackgroundTasks({ store: storeOf(), now: ticking(2_000_000) }).view("s1", null).find((t) => t.kind === "monitor")!
     assert.equal(monitor.eventCount, 1)

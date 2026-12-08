@@ -30,8 +30,8 @@ export const projectDirName = (cwd: string) => cwd.replace(/[^A-Za-z0-9]/g, "-")
 export interface OutputTarget {
   /** El task_id. */
   id: string
-  /** El id de la conversación de Claude Code con la que corrió (va en la ruta del archivo). */
-  claudeSessionId: string | null
+  /** Los ids de conversación que pueden ir en la ruta del archivo (ver BackgroundRecord.claudeSessionIds). */
+  claudeSessionIds: string[]
   /** La ruta que informó Claude Code (nunca viene de la web). */
   outputFile: string | null
   cwd: string | null
@@ -44,8 +44,8 @@ export interface OutputTarget {
  * venga de un resultado de herramienta) o el archivo de otra tarea no pasan.
  */
 export function resolveOutputFile(target: OutputTarget, roots: string[] = claudeTmpRoots(), uid: number | undefined = process.getuid?.()): string | null {
-  const sid = target.claudeSessionId
-  if (!SAFE_ID.test(target.id) || !sid || !SAFE_ID.test(sid) || uid === undefined) return null
+  const sids = target.claudeSessionIds.filter((s) => SAFE_ID.test(s))
+  if (!SAFE_ID.test(target.id) || !sids.length || uid === undefined) return null
   const realRoots: string[] = []
   for (const root of roots) {
     try {
@@ -61,10 +61,11 @@ export function resolveOutputFile(target: OutputTarget, roots: string[] = claude
   const check = (file: string): string | null => {
     if (!path.isAbsolute(file) || path.basename(file) !== name) return null
     try {
-      if (!fs.lstatSync(file).isFile()) return null
+      const st = fs.lstatSync(file)
+      if (!st.isFile() || st.uid !== uid) return null
       const real = fs.realpathSync(file)
       const parts = real.split(path.sep)
-      if (parts.at(-1) !== name || parts.at(-2) !== "tasks" || parts.at(-3) !== sid) return null
+      if (parts.at(-1) !== name || parts.at(-2) !== "tasks" || !sids.includes(parts.at(-3) ?? "")) return null
       return realRoots.some((r) => real.startsWith(r + path.sep)) ? real : null
     } catch {
       return null
@@ -73,7 +74,7 @@ export function resolveOutputFile(target: OutputTarget, roots: string[] = claude
 
   const guesses: string[] = []
   if (target.outputFile) guesses.push(target.outputFile)
-  for (const root of roots) if (target.cwd) guesses.push(path.join(root, projectDirName(target.cwd), sid, "tasks", name))
+  for (const root of roots) for (const sid of sids) if (target.cwd) guesses.push(path.join(root, projectDirName(target.cwd), sid, "tasks", name))
   for (const g of guesses) {
     const ok = check(g)
     if (ok) return ok
@@ -87,8 +88,10 @@ export function resolveOutputFile(target: OutputTarget, roots: string[] = claude
       continue
     }
     for (const d of dirs.slice(0, MAX_SCAN_DIRS)) {
-      const ok = check(path.join(root, d.name, sid, "tasks", name))
-      if (ok) return ok
+      for (const sid of sids) {
+        const ok = check(path.join(root, d.name, sid, "tasks", name))
+        if (ok) return ok
+      }
     }
   }
   return null
@@ -113,7 +116,9 @@ export function readOutput(file: string, opts: { offset: number | null; running:
   const max = opts.max ?? OUTPUT_CHUNK
   const now = opts.now ?? Date.now()
   const noFollow = process.platform === "win32" ? 0 : (fs.constants.O_NOFOLLOW ?? 0)
-  const fd = fs.openSync(file, fs.constants.O_RDONLY | noFollow)
+  // O_NONBLOCK: si el archivo se cambió por un FIFO justo antes de abrirlo, no se cuelga el server (el fstat lo rechaza).
+  const nonBlock = process.platform === "win32" ? 0 : (fs.constants.O_NONBLOCK ?? 0)
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | noFollow | nonBlock)
   try {
     const st = fs.fstatSync(fd)
     if (!st.isFile()) throw new Error("La salida no es un archivo")
@@ -138,10 +143,13 @@ export function readOutput(file: string, opts: { offset: number | null; running:
     }
     const more = start + read < size
     const quiet = !opts.running || now - st.mtimeMs > PARTIAL_LINE_HOLD_MS
-    if (!quiet && !more && read > 0 && buf[read - 1] !== 0x0a) {
+    const lastNl = buf.subarray(from, read).lastIndexOf(0x0a)
+    if (more && lastNl >= 0) {
+      // Quedan más tramos: se corta en un salto de línea, así un secreto no queda partido entre dos (y sin tapar).
+      end = from + lastNl + 1
+    } else if (!more && !quiet && read > 0 && buf[read - 1] !== 0x0a) {
       // El archivo sigue creciendo: la línea sin terminar espera al próximo tramo.
-      const nl = buf.subarray(from, read).lastIndexOf(0x0a)
-      end = nl >= 0 ? from + nl + 1 : from
+      end = lastNl >= 0 ? from + lastNl + 1 : from
     } else {
       end -= incompleteTail(buf, end)
     }

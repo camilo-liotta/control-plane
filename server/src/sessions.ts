@@ -120,6 +120,8 @@ interface Runtime {
   rejected: RejectedWindow | null
   /** Llamadas Bash y Monitor vistas (para saber qué comando lanzó cada tarea en segundo plano), por id del tool_use. */
   bgCalls: Map<string, BackgroundCall>
+  /** El id de conversación con el que habló el proceso por primera vez: Claude Code deja la salida de sus tareas bajo ese id aunque un /clear cambie el del stream. */
+  bootSessionId: string | null
 }
 
 interface TurnInput {
@@ -718,6 +720,7 @@ export class SessionManager extends EventEmitter<{
       noticed: false,
       rejected: null,
       bgCalls: new Map(),
+      bootSessionId: null,
     }
     this.runtimes.set(rec.id, rt)
     this.stoppedDetail.delete(rec.id)
@@ -801,6 +804,7 @@ export class SessionManager extends EventEmitter<{
 
   private onMessage(id: string, rt: Runtime, msg: CliMessage) {
     if (this.runtimes.get(id) !== rt) return
+    if (rt.bootSessionId === null && typeof msg.session_id === "string" && msg.session_id) rt.bootSessionId = msg.session_id
     if (rt.resetFrom && typeof msg.session_id === "string" && msg.session_id && msg.session_id !== rt.resetFrom) {
       rt.resetFrom = null
       this.db.updateSession(id, { claudeSessionId: msg.session_id, startedOnce: true })
@@ -924,7 +928,7 @@ export class SessionManager extends EventEmitter<{
         case "bg_started": {
           const call = action.toolUseId ? rt.bgCalls.get(action.toolUseId) : undefined
           if (action.toolUseId) rt.bgCalls.delete(action.toolUseId)
-          if (this.background.started(id, action, { runtimeStartedAt: rt.startedAt, call })) this.touchBackground(id)
+          if (this.background.started(id, action, { runtimeStartedAt: rt.startedAt, taskSessionId: rt.bootSessionId, call })) this.touchBackground(id)
           break
         }
         case "bg_updated":
@@ -934,7 +938,7 @@ export class SessionManager extends EventEmitter<{
           if (this.background.ended(id, action)) this.touchBackground(id)
           break
         case "bg_list":
-          if (this.background.list(id, action, { runtimeStartedAt: rt.startedAt })) this.touchBackground(id)
+          if (this.background.list(id, action, { runtimeStartedAt: rt.startedAt, taskSessionId: rt.bootSessionId })) this.touchBackground(id)
           break
         case "bg_event":
           if (this.background.event(id, action.taskId)) this.touchBackground(id)
@@ -1426,8 +1430,9 @@ export class SessionManager extends EventEmitter<{
     const rec = this.background.get(id, taskId)
     const session = this.db.getSession(id)
     if (!rec || !session) throw new Error("Esa tarea no existe")
-    const file = resolveOutputFile({ id: rec.id, claudeSessionId: rec.claudeSessionId, outputFile: rec.outputFile, cwd: session.cwd })
+    const file = resolveOutputFile({ id: rec.id, claudeSessionIds: rec.claudeSessionIds, outputFile: rec.outputFile, cwd: session.cwd })
     if (!file) return null
+    this.background.rememberOutput(id, taskId, file)
     const rt = this.runtimes.get(id)
     const running = rec.status === "running" && Boolean(rt && !rt.proc.exited && rt.startedAt === rec.runtimeStartedAt)
     return readOutput(file, { offset, running })

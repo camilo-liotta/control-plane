@@ -24,7 +24,7 @@ describe("salida de las tareas en segundo plano: qué archivo se lee", () => {
   })
   afterEach(() => fs.rmSync(tmp, { recursive: true, force: true }))
 
-  const target = (over: Partial<Parameters<typeof resolveOutputFile>[0]> = {}) => ({ id: "t1", claudeSessionId: SID, outputFile: path.join(tasks, "t1.output"), cwd, ...over })
+  const target = (over: Partial<Parameters<typeof resolveOutputFile>[0]> = {}) => ({ id: "t1", claudeSessionIds: [SID], outputFile: path.join(tasks, "t1.output"), cwd, ...over })
   const resolve = (t = target(), roots = [root], u = uid) => resolveOutputFile(t, roots, u)
 
   it("la ruta que informó Claude Code, adentro de su carpeta temporal", () => {
@@ -61,7 +61,7 @@ describe("salida de las tareas en segundo plano: qué archivo se lee", () => {
     const sid2 = "99999999-2222-3333-4444-555555555555"
     fs.mkdirSync(path.join(root, "-p2", sid2), { recursive: true })
     fs.symlinkSync(other, path.join(root, "-p2", sid2, "tasks"))
-    assert.equal(resolve(target({ id: "t3", claudeSessionId: sid2, outputFile: path.join(root, "-p2", sid2, "tasks", "t3.output") })), null)
+    assert.equal(resolve(target({ id: "t3", claudeSessionIds: [sid2], outputFile: path.join(root, "-p2", sid2, "tasks", "t3.output") })), null)
   })
 
   it("un symlink a otro archivo de la misma carpeta (de otra tarea) tampoco: tiene que ser el de ESTA tarea", () => {
@@ -80,7 +80,7 @@ describe("salida de las tareas en segundo plano: qué archivo se lee", () => {
     fs.writeFileSync(path.join(root, projectDirName(cwd), sid2, "tasks", "t8.output"), "de otra sesión")
     assert.equal(resolve(target({ id: "t8", outputFile: path.join(root, projectDirName(cwd), sid2, "tasks", "t8.output"), cwd: null })), null)
     // El mismo task_id con el id de conversación de otra: no está en esa carpeta.
-    assert.equal(resolve(target({ claudeSessionId: "00000000-0000-0000-0000-000000000000", outputFile: null })), null)
+    assert.equal(resolve(target({ claudeSessionIds: ["00000000-0000-0000-0000-000000000000"], outputFile: null })), null)
   })
 
   it("lo que no es un archivo (una carpeta) o no existe, no se lee", () => {
@@ -92,8 +92,8 @@ describe("salida de las tareas en segundo plano: qué archivo se lee", () => {
   it("ids raros (con ../ o vacíos) se rechazan antes de tocar el disco", () => {
     assert.equal(resolve(target({ id: "../t1" })), null)
     assert.equal(resolve(target({ id: "" })), null)
-    assert.equal(resolve(target({ claudeSessionId: "../x" })), null)
-    assert.equal(resolve(target({ claudeSessionId: null })), null)
+    assert.equal(resolve(target({ claudeSessionIds: ["../x"] })), null)
+    assert.equal(resolve(target({ claudeSessionIds: [] })), null)
   })
 
   it("la carpeta de Claude Code tiene que ser del usuario y no un symlink", () => {
@@ -136,6 +136,25 @@ describe("salida de las tareas en segundo plano: leer el archivo", () => {
     assert.equal(out.reset, false)
   })
 
+  it("un secreto no queda partido entre dos tramos: se corta en un salto de línea", () => {
+    const token = "ghp_" + "ABCDEFGHIJKLMNOPQRSTUV"
+    // El token empieza justo antes del límite del primer tramo.
+    const head = "x\n".repeat(Math.floor((OUTPUT_CHUNK - 12) / 2))
+    fs.writeFileSync(file, head + `TOKEN=${token}\n` + "y\n".repeat(60_000))
+    let offset = 0
+    let all = ""
+    for (let i = 0; i < 10; i++) {
+      const out = readOutput(file, { offset, running: false })
+      all += out.text
+      assert.ok(out.text === "" || out.text.endsWith("\n"), "cada tramo termina en una línea entera")
+      offset = out.offset
+      if (out.done) break
+    }
+    assert.ok(all.includes("TOKEN=ghp_•••"))
+    assert.ok(!all.includes("ABCDEFGHIJ"))
+    assert.equal(offset, fs.statSync(file).size)
+  })
+
   it("un archivo chico se devuelve entero y no está truncado", () => {
     fs.writeFileSync(file, "uno\ndos\n")
     const out = readOutput(file, { offset: null, running: true, now: Date.now() })
@@ -162,15 +181,16 @@ describe("salida de las tareas en segundo plano: leer el archivo", () => {
     assert.equal(out.text, "nuevo\n")
   })
 
-  it("un tramo tiene tope: si hay más, devuelve 64 KB y se sigue con el offset", () => {
-    fs.writeFileSync(file, "a".repeat(10) + "\n" + "b".repeat(200) + "\n")
+  it("un tramo tiene tope y se corta en un salto de línea; una línea más larga que el tope se corta igual", () => {
+    fs.writeFileSync(file, "a".repeat(10) + "\n" + "b".repeat(30) + "\n" + "c".repeat(200) + "\n")
     const a = readOutput(file, { offset: 0, running: false, max: 50 })
-    assert.equal(Buffer.byteLength(a.text), 50)
+    assert.equal(a.text, "a".repeat(10) + "\n" + "b".repeat(30) + "\n")
     assert.equal(a.done, false)
     let text = a.text
     let offset = a.offset
     for (let i = 0; i < 10 && offset < a.size; i++) {
       const n = readOutput(file, { offset, running: false, max: 50 })
+      assert.ok(Buffer.byteLength(n.text) <= 50)
       text += n.text
       offset = n.offset
     }
@@ -211,6 +231,12 @@ describe("salida de las tareas en segundo plano: leer el archivo", () => {
     assert.ok(!out.text.includes(gh))
     assert.ok(!out.text.includes("b".repeat(24)))
     assert.match(out.text, /ghp_•••/)
+  })
+
+  it("un archivo de otro usuario no se lee", () => {
+    fs.mkdirSync(path.join(dir, "root", "-p", SID, "tasks"), { recursive: true })
+    fs.writeFileSync(path.join(dir, "root", "-p", SID, "tasks", "t1.output"), "x")
+    assert.equal(resolveOutputFile({ id: "t1", claudeSessionIds: [SID], outputFile: path.join(dir, "root", "-p", SID, "tasks", "t1.output"), cwd: null }, [path.join(dir, "root")], process.getuid!() + 1), null)
   })
 
   it("no abre un symlink aunque se lo pasen", () => {
