@@ -103,6 +103,8 @@ describe("login perdido: reconocerlo, frenar la sesión y retomarla cuando vuelv
       else process.env[k] = saved[k]
     }
     watch.dispose()
+    await watch.settled()
+    await sleep(150)
     clis.dispose()
     orch.dispose()
     await sessions.shutdown().catch(() => {})

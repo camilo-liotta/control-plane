@@ -115,6 +115,8 @@ describe("sin login no se manda nada solo: espera y sale una sola vez al volver"
       else process.env[k] = saved[k]
     }
     watch.dispose()
+    await watch.settled()
+    await sleep(150)
     limits.dispose()
     clis.dispose()
     orch.dispose()

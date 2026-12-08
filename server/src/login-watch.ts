@@ -125,6 +125,11 @@ export class LoginWatch {
     this.safePoll()
   }
 
+  /** Cuando termina lo que estaba retomando (para cerrar ordenado, y para los tests). */
+  async settled() {
+    await this.running?.catch(() => {})
+  }
+
   dispose() {
     this.disposed = true
     if (this.timer) clearInterval(this.timer)
