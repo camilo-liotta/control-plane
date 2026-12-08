@@ -23,6 +23,11 @@ const expandHome = (p: string) => (p.startsWith("~") ? path.join(os.homedir(), p
 export class Accounts {
   private db: Db
   private auth = new Map<string, { at: number; value: AccountAuth }>()
+  /**
+   * Cuentas a las que Claude Code les perdió el login (un turno terminó con un error de autenticación). Se guarda aparte del
+   * `claude auth status`, que puede seguir diciendo loggedIn: true con un token vencido o revocado. Lo maneja login-watch.ts.
+   */
+  private expired = new Map<string, { since: number; message: string }>()
   readonly defaultDir = path.resolve(expandHome(process.env.CLAUDE_CONFIG_DIR ?? path.join(os.homedir(), ".claude")))
 
   private resolveBin: (bin: string) => string
@@ -132,6 +137,7 @@ export class Accounts {
     if (this.db.countProjectsByAccount(id)) throw new Error("La cuenta tiene proyectos activos: archivalos antes de quitarla")
     this.db.deleteAccount(id)
     this.auth.delete(id)
+    this.expired.delete(id)
   }
 
   /** Con qué cuenta está logueado ese directorio (claude auth status). Se cachea un minuto. */
@@ -166,13 +172,45 @@ export class Accounts {
   }
 
   /**
-   * Si la cuenta tiene login: logueada → "ok", sin login → "logged_out", no se pudo saber → "unknown".
-   * `force` vuelve a preguntarle a `claude auth status` en vez de usar lo que se cacheó hace menos de un minuto.
+   * Cuándo se tocó por última vez el archivo de credenciales de la cuenta (null si no hay: en macOS el login vive en el llavero).
+   * Un login nuevo (desde acá o desde una terminal) lo reescribe: es la prueba de que cambió algo, que `auth status` no da.
+   */
+  credentialsStamp(a: AccountRecord): number | null {
+    try {
+      return fs.statSync(path.join(this.dir(a), ".credentials.json")).mtimeMs
+    } catch {
+      return null
+    }
+  }
+
+  /** Marca que a la cuenta se le perdió el login. Devuelve false si ya estaba marcada. */
+  markExpired(id: string, message: string, since = now()): boolean {
+    if (this.expired.has(id)) return false
+    this.expired.set(id, { since, message })
+    return true
+  }
+
+  /** La cuenta volvió a tener login. Devuelve false si no estaba marcada. */
+  clearExpired(id: string): boolean {
+    return this.expired.delete(id)
+  }
+
+  expiredIds(): string[] {
+    return [...this.expired.keys()]
+  }
+
+  expiredInfo(id: string): { since: number; message: string } | null {
+    return this.expired.get(id) ?? null
+  }
+
+  /**
+   * Cómo está el login de la cuenta: ok, logged_out (sin sesión), expired (Claude Code lo perdió: manda sobre `auth status`)
+   * o unknown (no se pudo consultar).
    */
   async loginState(a: AccountRecord, force = false): Promise<CliAuthState> {
-    const s = await this.authStatus(a, force)
-    if (s.loggedIn) return "ok"
-    return s.error ? "unknown" : "logged_out"
+    const auth = await this.authStatus(a, force)
+    if (this.expired.has(a.id)) return "expired"
+    return auth.loggedIn ? "ok" : auth.error ? "unknown" : "logged_out"
   }
 
   /** Lo que informa una sesión al arrancar (más fresco que auth status). */
@@ -182,7 +220,10 @@ export class Accounts {
   }
 
   cachedAuth(id: string): AccountAuth | null {
-    return this.auth.get(id)?.value ?? null
+    const value = this.auth.get(id)?.value ?? null
+    const expired = this.expired.get(id)
+    if (!expired) return value
+    return { ...(value ?? { loggedIn: false }), expired }
   }
 
   /** Directorios ~/.claude-* con pinta de configuración de Claude Code que todavía no son cuentas. */

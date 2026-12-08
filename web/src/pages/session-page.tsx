@@ -6,6 +6,7 @@ import { Link, useLocation } from "wouter"
 import type { Session } from "@shared/types"
 
 import { Composer } from "@/components/composer"
+import { LoginLostBanner } from "@/components/login-lost-banner"
 import { ContextMeter, Ring } from "@/components/context-meter"
 import { ModelPicker, ModelSubmenu, SubagentsChip } from "@/components/model-picker"
 import { PageHeader } from "@/components/page-header"
@@ -440,6 +441,7 @@ export function SessionPage({ projectId, sessionId }: { projectId: string; sessi
             )}
             <FloatingTasks projectId={project.id} />
             </div>
+            <LoginLostBanner session={session} canLogin={manage} />
             {respond && <Composer session={session} dropTarget={column} />}
             {manage && <TerminalPanel session={session} />}
           </div>

@@ -18,6 +18,12 @@ import path from "node:path"
  * - como el de verdad, --resume de una conversación sin transcript sale con "No conversation found";
  * - con FAKE_LOG_INPUT=<archivo> anota cada mensaje de usuario que recibe;
  * - con FALLA1 en el --name, el primer arranque sale con error (los siguientes andan);
+ * - con FAKE_AUTH=1, `auth status` contesta como el de verdad con un token vencido: siempre loggedIn: true (aunque el login esté perdido);
+ *   `auth login` imprime lo mismo que el de verdad sin terminal (el link de OAuth y "Paste code here if prompted >"), espera el código por
+ *   la entrada y, si llega (con FAKE_LOGIN_FAIL=1 sale con error), arregla el login (borra la marca de abajo y reescribe .credentials.json);
+ * - "SINLOGIN" pierde el login de la cuenta (marca <CLAUDE_CONFIG_DIR>/fake-nologin) y todo turno falla con el error real de autenticación
+ *   ("Failed to authenticate: OAuth session expired and could not be refreshed", error: "authentication_failed") hasta que se arregle el login.
+ *   Con FAKE_AUTH_TEXT=<texto> el error dice ese texto;
  * - "LIMITE <five_hour|seven_day|spend|other> <segundos> [<desde en segundos>]" deja la cuenta sin uso (el límite es de la cuenta: vive en
  *   <CLAUDE_CONFIG_DIR>/fake-limit.json) y rechaza todo turno hasta que pasen esos segundos, con el rate_limit_event
  *   (status "rejected", resetsAt en segundos) y el texto real del error ("You've hit your session limit · resets 10pm
@@ -36,6 +42,25 @@ const flag = (f) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : n
 const jsonFlag = (f) => { const v = flag(f); return JSON.parse(v.trim().startsWith("{") ? v : fs.readFileSync(v, "utf8")) }
 // Lo que el server corre aparte (versión, auth status, agents): contesta y sale.
 if (args[0] === "--version") { console.log("0.0.0-fake (Claude Code)"); process.exit(0) }
+if (args[0] === "auth" && process.env.FAKE_AUTH === "1") {
+  const cfg = process.env.CLAUDE_CONFIG_DIR
+  if (args[1] === "status") { console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", email: "fake@example.com", orgName: "Fake" })); process.exit(0) }
+  if (args[1] === "login") {
+    console.log("Opening browser to sign in\u2026")
+    console.log("If the browser didn't open, visit: https://claude.ai/oauth/authorize?code=true&client_id=fake&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=user%3Ainference&code_challenge=abc123&code_challenge_method=S256&state=xyz")
+    process.stdout.write("Paste code here if prompted > ")
+    for await (const l of readline.createInterface({ input: process.stdin })) {
+      if (!l.trim()) continue
+      if (process.env.FAKE_LOGIN_FAIL === "1") { console.error("Login failed: invalid code"); process.exit(1) }
+      fs.rmSync(path.join(cfg, "fake-nologin"), { force: true })
+      fs.writeFileSync(path.join(cfg, ".credentials.json"), JSON.stringify({ at: Date.now() }))
+      console.log("\nLogin successful.")
+      process.exit(0)
+    }
+    process.exit(1)
+  }
+  process.exit(0)
+}
 if (!args.includes("-p")) process.exit(0)
 let sid = flag("--resume") ?? flag("--session-id")
 const dir = path.join(process.env.CLAUDE_CONFIG_DIR, "projects", process.cwd().replace(/[^A-Za-z0-9]/g, "-"))
@@ -153,6 +178,15 @@ for await (const line of readline.createInterface({ input: process.stdin })) {
       out({ type: "rate_limit_event", rate_limit_info: { status: "rejected", resetsAt, rateLimitType: type, utilization: 1, unifiedWindows: limit.kind === "five_hour" ? { five_hour: window } : { seven_day: window } } })
     say(message)
     result({ is_error: true, result: message, terminal_reason: "api_error", errors: [] })
+  }
+  // El login perdido es de la cuenta: "SINLOGIN" lo arma y todo turno falla igual (menos /clear) hasta que auth login lo arregle.
+  const noLoginFile = path.join(process.env.CLAUDE_CONFIG_DIR, "fake-nologin")
+  if (text.startsWith("SINLOGIN")) fs.writeFileSync(noLoginFile, "")
+  if (fs.existsSync(noLoginFile)) {
+    const message = process.env.FAKE_AUTH_TEXT ?? "Failed to authenticate: OAuth session expired and could not be refreshed"
+    out({ type: "assistant", message: { id: "m" + Math.random(), role: "assistant", model: "<synthetic>", content: [{ type: "text", text: message }] }, parent_tool_use_id: null, error: "authentication_failed", is_api_error_message: true })
+    result({ is_error: true, result: message, terminal_reason: "api_error", errors: [] })
+    continue
   }
   const limited = activeLimit()
   if (limited) {

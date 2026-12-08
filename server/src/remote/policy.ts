@@ -62,6 +62,7 @@ export const POLICY: Readonly<Record<string, Tier>> = {
   "GET /api/settings": "never",
   "PATCH /api/settings": "never",
   "POST /api/accounts/:id/limit/retry": "never",
+  "POST /api/accounts/:id/login": "never",
   "POST /api/sessions/:id/limit/retry": "never",
   "PATCH /api/sessions/:id/limit": "never",
   "DELETE /api/sessions/:id/held/:heldId": "never",

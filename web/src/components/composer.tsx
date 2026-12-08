@@ -322,6 +322,8 @@ export function Composer({ session, dropTarget }: { session: Session; dropTarget
     ? session.external
       ? null
       : "La sesión está detenida: tu mensaje la reanuda."
+    : session.loginLost
+      ? "Claude Code perdió el login de la cuenta: reautenticala para que la sesión siga."
     : session.limited
       ? `Sin uso: lo que escribas queda en cola y sale ${session.limited.source === "fallback" ? "cuando vuelva el uso" : limitWhen(session.limited.resetsAt)}.`
       : busy

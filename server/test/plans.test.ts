@@ -78,7 +78,7 @@ class FakeSessions extends EventEmitter {
     this.statuses.set(rec.id, "idle")
     const fresh = this.db.getSession(rec.id) ?? rec
     this.emit("status", fresh, "idle")
-    this.emit("turnEnd", fresh, { ok: info.ok ?? true, aborted: info.aborted ?? false, result: info.result ?? "", local: info.local ?? false, contextFull: false, retried: false, limit: info.limit ?? null })
+    this.emit("turnEnd", fresh, { ok: info.ok ?? true, aborted: info.aborted ?? false, result: info.result ?? "", local: info.local ?? false, contextFull: false, retried: false, limit: info.limit ?? null, loginLost: false })
   }
   setStatus(rec: SessionRecord, status: SessionStatus) {
     this.statuses.set(rec.id, status)

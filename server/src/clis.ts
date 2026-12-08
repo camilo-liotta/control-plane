@@ -527,6 +527,8 @@ export function scrubSecrets(text: string): string {
     .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9._-]+/g, "eyJ•••")
     .replace(/\b(sk|rk|pk)_(live|test)_[A-Za-z0-9]{8,}/g, "$1_$2_•••")
     .replace(/\b(AKIA|ASIA)[A-Z0-9]{16}\b/g, "$1•••")
+    // Claude Code: tokens de OAuth o de API (sk-ant-oat01-…, sk-ant-ort01-…, sk-ant-api03-…).
+    .replace(/\bsk-ant-[A-Za-z0-9_-]{6,}/g, "sk-ant-•••")
 }
 
 /** El comando de instalación para esta máquina, y si el dashboard lo puede correr (sin sudo). */
@@ -749,6 +751,16 @@ export class Clis {
     return this.start(spec.id, "login", label, file, auth.login)
   }
 
+  /**
+   * Login de una cuenta de Claude Code: corre `<claude de la cuenta> auth login` con el entorno de esa cuenta (su CLAUDE_CONFIG_DIR,
+   * nunca el que haya heredado el server). Sin terminal, imprime el link de OAuth ("If the browser didn't open, visit: …") y
+   * espera el código por la entrada ("Paste code here if prompted >"): se contesta con `answer`. Es un job como los demás
+   * (mismo mapa, `waiters`, `onChange` y `onLoginDone`), con `cliId: "claude"` y el `accountId`.
+   */
+  loginAccount(account: { id: string; name: string; bin: string; env: Record<string, string> }): CliJob {
+    return this.start("claude", "login", `Claude Code · ${account.name}`, account.bin, ["auth", "login"], { accountId: account.id, env: account.env })
+  }
+
   /** Instala con el comando del catálogo, si no necesita sudo (si lo necesita, la UI te lo da para copiar). */
   install(id: string): CliJob {
     const spec = this.spec(id)
@@ -758,8 +770,10 @@ export class Clis {
     return this.start(spec.id, "install", spec.name, "/bin/sh", ["-c", inst.command])
   }
 
-  private start(cliId: string, kind: "login" | "install", label: string, file: string, args: string[]): CliJob {
-    const running = [...this.jobs.values()].find((j) => j.job.cliId === cliId && j.job.status === "running")
+  private start(cliId: string, kind: "login" | "install", label: string, file: string, args: string[], own: { accountId?: string; env?: Record<string, string> } = {}): CliJob {
+    const accountId = own.accountId ?? null
+    // Un login a la vez por CLI (y, en Claude Code, por cuenta: dos cuentas se pueden loguear a la vez).
+    const running = [...this.jobs.values()].find((j) => j.job.cliId === cliId && j.job.accountId === accountId && j.job.status === "running")
     if (running) return running.job
     const job: CliJob = {
       id: shortId("job_"),
@@ -774,10 +788,11 @@ export class Clis {
       code: null,
       startedAt: now(),
       endedAt: null,
+      accountId,
     }
     const rt: JobRuntime = { job, child: null, waiters: [] }
     this.jobs.set(job.id, rt)
-    const child = spawn(file, args, { stdio: ["pipe", "pipe", "pipe"], env: childEnv({ NO_COLOR: "1" }) })
+    const child = spawn(file, args, { stdio: ["pipe", "pipe", "pipe"], env: childEnv({ NO_COLOR: "1", ...own.env }) })
     rt.child = child
     const append = (d: Buffer | string) => {
       job.output = scrubSecrets((job.output + String(d)).slice(-16_000))

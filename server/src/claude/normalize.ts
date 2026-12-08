@@ -1,6 +1,7 @@
 import path from "node:path"
 
 import type { LimitKind, SlashCommand, SubagentUsage, TimelineEvent, TokenUsage, UsageInfo } from "../shared/types.ts"
+import { parseAuthError, type AuthHit } from "./auth-text.ts"
 import { parseLimitError, type LimitHit } from "./limit-text.ts"
 import { clampJson, oneLine, truncate } from "../util.ts"
 import type { CliMessage } from "./process.ts"
@@ -34,7 +35,7 @@ export type Action =
       mcpServers: { name: string; status: string }[]
     }
   /** contextFull: Claude Code no mandó el mensaje porque el contexto no da más ("Prompt is too long"). */
-  | { type: "turn_end"; ok: boolean; aborted: boolean; result: string; contextFull: boolean; terminalReason: string | null; limit: LimitHit | null }
+  | { type: "turn_end"; ok: boolean; aborted: boolean; result: string; contextFull: boolean; terminalReason: string | null; limit: LimitHit | null; auth: AuthHit | null }
   | { type: "command"; uuid: string; state: string }
   | { type: "reset"; newSessionId: string }
   | { type: "commands"; commands: SlashCommand[] }
@@ -294,6 +295,8 @@ export class StreamNormalizer {
   private currentMessageId: string | null = null
   private blockKinds = new Map<number, "text" | "thinking" | "other">()
   private isOwnMessage: (uuid: string) => boolean
+  /** El último mensaje del asistente venía marcado como error de autenticación (no de un proveedor: Bedrock, Vertex…). */
+  private authFailed = false
 
   constructor(isOwnMessage: (uuid: string) => boolean) {
     this.isOwnMessage = isOwnMessage
@@ -376,6 +379,7 @@ export class StreamNormalizer {
       }
     }
     if (parent === null) actions.push({ type: "partial_clear" })
+    if (msg.error === "authentication_failed" && msg.apiError !== "provider_credentials") this.authFailed = true
     if (typeof msg.error === "string" && msg.error) {
       actions.push({
         type: "event",
@@ -474,6 +478,13 @@ export class StreamNormalizer {
       : undefined
     // Se acabó el uso (5 h, semanal o tope de gasto): el error lo dice y trae cuándo se renueva.
     const limit = isError && !aborted ? parseLimitError(errorText) ?? parseLimitError(String(msg.result ?? "")) : null
+    // Perdió el login (la sesión venció, se revocó el token): se reconoce por el texto o por la marca del mensaje.
+    const authFlag = this.authFailed
+    this.authFailed = false
+    const auth =
+      isError && !aborted && !limit
+        ? parseAuthError(errorText) ?? parseAuthError(String(msg.result ?? "")) ?? (authFlag ? { message: oneLine(String(msg.result || errorText || "authentication_failed"), 400) } : null)
+        : null
     const cost = Number(msg.total_cost_usd ?? 0)
     const tokens = turnTokens(msg.usage)
     const total = sessionTokens(msg.modelUsage)
@@ -494,9 +505,10 @@ export class StreamNormalizer {
           ...(terminal ? { terminalReason: terminal } : {}),
           ...(errorText ? { error: errorText } : {}),
           ...(limit ? { limit: limit.kind } : {}),
+          ...(auth ? { loginLost: true } : {}),
         },
       },
-      { type: "turn_end", ok: !isError, aborted, result: String(msg.result ?? ""), contextFull: isError && isContextFull(terminal, errorText), terminalReason: terminal ?? null, limit },
+      { type: "turn_end", ok: !isError, aborted, result: String(msg.result ?? ""), contextFull: isError && isContextFull(terminal, errorText), terminalReason: terminal ?? null, limit, auth },
     )
     return actions
   }

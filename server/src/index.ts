@@ -30,6 +30,7 @@ import { Hub } from "./hub.ts"
 import { Terminals } from "./terminal/manager.ts"
 import { Afk } from "./afk.ts"
 import { UsageLimits } from "./limit.ts"
+import { LoginWatch } from "./login-watch.ts"
 import { Orchestration } from "./orchestration.ts"
 import { orchestratorProtocol, workerProtocol } from "./prompts.ts"
 import { SessionManager } from "./sessions.ts"
@@ -218,6 +219,20 @@ async function main() {
     // Solo para las pruebas de punta a punta (scripts/ux/e2e-limite.mjs): los tiempos de verdad son de minutos.
     ...(process.env.CONTROL_PLANE_LIMIT_FAST === "1" ? { sweepMs: 400, gapMs: 300, announceMs: 300, marginMs: 300, retryMs: 3000, probeMs: 700 } : {}),
   })
+  // Claude Code perdió el login de una cuenta: la deja vencida, frena a sus sesiones y las retoma cuando vuelve (ver login-watch.ts).
+  const loginWatch = new LoginWatch({
+    db,
+    hub,
+    sessions,
+    orchestration,
+    accounts,
+    broadcastAccount: (id) => {
+      const a = accounts.get(id)
+      if (a) hub.broadcast({ type: "account", account: accounts.view(a, sessions.usageFor(a.id), sessions.limitFor(a.id)) })
+    },
+    resumeEnabled: () => limits.settings().resumeOnRenewal,
+    ...(process.env.CONTROL_PLANE_LIMIT_FAST === "1" ? { pollMs: 400, gapMs: 300 } : {}),
+  })
   const compaction = new Compaction({
     db,
     hub,
@@ -249,6 +264,8 @@ async function main() {
   const tasks = new UserTasks({ db, hub, sessions, clis })
   // Los logins que piden las sesiones o que frenan propuestas, con el sondeo que los renueva.
   const logins = new Logins({ db, hub, sessions, clis, accounts, tasks, orchestration })
+  // Un login de Claude Code que termina (bien o mal): se consulta de nuevo la cuenta y, si volvió, las sesiones frenadas siguen.
+  clis.onLoginDone((job) => void loginWatch.onLoginJob(job))
   // Los entornos toman la URL de su app levantada; si la app se borra, quedan con la suya.
   const apps: Apps = new Apps({ db, hub, home: config.home, onRemove: (a) => environments.appRemoved(a.projectId) })
   const appView = (id: string) => {
@@ -336,6 +353,7 @@ async function main() {
     await apps.shutdown().catch(() => {})
     orchestration.dispose()
     limits.dispose()
+    loginWatch.dispose()
     afk.dispose()
     compaction.dispose()
     clis.dispose()
@@ -376,6 +394,7 @@ async function main() {
     .finally(() => orchestration.plans.recover())
   // Lo que esperaba el uso se retoma si ya se renovó (la app pudo estar cerrada), sin esperar a que termine el reinicio de arriba.
   limits.start()
+  loginWatch.start()
 }
 
 main().catch((err) => {

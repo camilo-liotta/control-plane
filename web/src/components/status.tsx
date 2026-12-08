@@ -1,7 +1,7 @@
 import type { Session } from "@shared/types"
 
 import { cn } from "@/lib/utils"
-import { limitTitle } from "@/lib/limit"
+import { limitTitle, loginLostTitle } from "@/lib/limit"
 import { sessionStatus, toneBg, toneSoft, toneText, type Tone } from "@/lib/status"
 
 /**
@@ -41,7 +41,11 @@ export function StatusPill({ session, className }: { session: Session; className
   const s = sessionStatus(session)
   return (
     // Sin uso: el texto lleva la hora y el `title` lo explica entero (no es una alarma: tono pending).
-    <TonePill tone={s.tone} className={cn("gap-1.5", session.limited && s.tone === "pending" && "max-w-full min-w-0", className)} title={session.limited && s.tone === "pending" ? limitTitle(session.limited) : undefined}>
+    <TonePill
+      tone={s.tone}
+      className={cn("gap-1.5", session.limited && s.tone === "pending" && "max-w-full min-w-0", className)}
+      title={session.loginLost && s.tone === "attention" ? loginLostTitle(session.loginLost) : session.limited && s.tone === "pending" ? limitTitle(session.limited) : undefined}
+    >
       <Lamp tone={s.tone} pulse={s.pulse} className="size-1.5" />
       <span className={cn(session.limited && "truncate")}>{s.label}</span>
     </TonePill>

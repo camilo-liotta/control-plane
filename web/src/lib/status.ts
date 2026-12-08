@@ -31,11 +31,14 @@ export function sessionStatus(s: Session): StatusView {
     case "starting":
       return { label: "Arrancando", tone: "working", pulse: true }
     case "stopped":
+      // Perdió el login: frena hasta que lo reautentiques, por eso es de las que te esperan (ámbar).
+      if (s.loginLost && !s.external) return { label: "Perdió el login", tone: "attention", pulse: false }
       if (s.limited && !s.external) return { label: limitText(s.limited), tone: "pending", pulse: false }
       if (s.external) return { label: s.external.kind === "background" ? "En segundo plano" : "En una terminal", tone: "pending", pulse: false }
       if (s.taskState === "reported_done") return { label: "Terminó", tone: "done", pulse: false }
       return { label: "Detenida", tone: "idle", pulse: false }
     case "idle":
+      if (s.loginLost) return { label: "Perdió el login", tone: "attention", pulse: false }
       // Sin uso: no es una alarma ni una falla, solo espera (pending). La hora está en la pastilla.
       if (s.limited) return { label: limitText(s.limited), tone: "pending", pulse: false }
       if (s.kind === "worker") {

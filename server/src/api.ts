@@ -25,6 +25,7 @@ import { deleteProject } from "./project-delete.ts"
 import { assertNotReserved, nameTaken } from "./names.ts"
 import { archiveProject, restoreProject } from "./project-archive.ts"
 import type { Clis } from "./clis.ts"
+import { startAccountLogin } from "./login-watch.ts"
 import type { UserTasks } from "./user-tasks.ts"
 import { BLOCKED_BY_LOGIN, LoginBlockedError, type Logins } from "./logins.ts"
 import type { Environments } from "./environments.ts"
@@ -702,6 +703,18 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
     guard(reply, () => {
       if (!sessions.limits) throw new Error("No disponible")
       return sessions.limits.setSettings({ resumeOnRenewal: typeof req.body?.resumeOnRenewal === "boolean" ? req.body.resumeOnRenewal : undefined })
+    })
+  )
+
+  /**
+   * Reautenticar (o iniciar sesión en) una cuenta de Claude Code desde acá: un job de login con el entorno de la cuenta, el link de
+   * OAuth y el código que se pega por /api/clis/jobs/:id/input. Al terminar se consulta de nuevo el estado y, si volvió, las
+   * sesiones frenadas siguen (ver login-watch.ts).
+   */
+  app.post<{ Params: { id: string } }>("/api/accounts/:id/login", (req, reply) =>
+    guard(reply, () => {
+      const a = requireAccount(req.params.id)
+      return startAccountLogin(clis, accounts, a)
     })
   )
 

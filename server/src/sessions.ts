@@ -9,6 +9,7 @@ import { lastCostState, transcriptDir, type RestoredSpend } from "./claude/local
 import { isContextFull, parseCommands, RESET_NOTICE, StreamNormalizer, type RawImage, type RejectedWindow } from "./claude/normalize.ts"
 import type { LimitHit } from "./claude/limit-text.ts"
 import { LimitedError, type UsageLimits } from "./limit.ts"
+import type { LoginWatch } from "./login-watch.ts"
 import { findLostConversation } from "./claude/recover.ts"
 import { displayName, pickProcessName } from "./names.ts"
 import { HIDDEN_RESULT, hidesResult, redactInput } from "./secrets.ts"
@@ -147,6 +148,8 @@ export interface TurnEndInfo {
   retried: boolean
   /** No salió porque se acabó el uso: de qué límite (control-plane la retoma cuando se renueve, ver limit.ts). */
   limit: LimitKind | null
+  /** No salió porque Claude Code perdió el login de la cuenta (control-plane la retoma cuando vuelva, ver login-watch.ts). */
+  loginLost: boolean
 }
 
 export interface CreateSessionInput {
@@ -240,6 +243,8 @@ export class SessionManager extends EventEmitter<{
   private usageSaves = new Map<string, NodeJS.Timeout>()
   /** El límite de uso de las cuentas (ver limit.ts); sin esto no se frena nada. */
   limits: UsageLimits | null = null
+  /** El login perdido de las cuentas (ver login-watch.ts); sin esto no se frena ni se retoma nada. */
+  logins: LoginWatch | null = null
   /** El server se está apagando: las sesiones que se cierran no son "detenidas a mano". */
   private closing = false
   meta: Meta
@@ -297,7 +302,7 @@ export class SessionManager extends EventEmitter<{
         break
       }
     }
-    const { mcpToken: _t, startedOnce: _s, limited: _l, ...rest } = rec
+    const { mcpToken: _t, startedOnce: _s, limited: _l, loginLost: _ll, ...rest } = rec
     if (!this.lastTexts.has(rec.id)) this.lastTexts.set(rec.id, this.db.lastText(rec.id))
     const lastText = this.lastTexts.get(rec.id) ?? null
     return {
@@ -319,6 +324,7 @@ export class SessionManager extends EventEmitter<{
         runtimeStartedAt: rt && !rt.proc.exited ? rt.startedAt : null,
       }),
       limited: this.limits?.sessionView(rec) ?? null,
+      loginLost: this.logins?.sessionView(rec) ?? null,
       held: this.limits?.heldFor(rec.id) ?? [],
     }
   }
@@ -990,6 +996,9 @@ export class SessionManager extends EventEmitter<{
               : null)
           const rec = this.db.getSession(id)
           if (rec && limit) this.limits?.hit(rec, rt.accountId, limit, rejected)
+          // Perdió el login (no es un límite de uso): la cuenta queda vencida y la sesión frenada hasta que vuelva.
+          const auth = !limit && !action.ok && !action.aborted ? action.auth : null
+          if (rec && auth) this.logins?.lost(rec, rt.accountId, auth)
           if (rec) {
             this.broadcastSession(id)
             this.emit("turnEnd", this.db.getSession(id) ?? rec, {
@@ -1000,6 +1009,7 @@ export class SessionManager extends EventEmitter<{
               contextFull: action.contextFull,
               retried,
               limit: limit?.kind ?? null,
+              loginLost: Boolean(auth),
             })
           }
           void this.refreshContext(id, rt)
@@ -1434,7 +1444,10 @@ export class SessionManager extends EventEmitter<{
 
   /** `manual`: lo pidió el usuario (no se lo vuelve a lanzar solo al renovarse el uso). */
   async stop(id: string, opts: { manual?: boolean } = {}) {
-    if (opts.manual) this.limits?.onStoppedByUser(id)
+    if (opts.manual) {
+      this.limits?.onStoppedByUser(id)
+      this.logins?.onStoppedByUser(id)
+    }
     const rt = this.runtimes.get(id)
     if (!rt) return
     await rt.proc.close()
@@ -1507,6 +1520,7 @@ export class SessionManager extends EventEmitter<{
     await this.stop(id)
     this.dropRunFiles(id)
     this.limits?.onArchived(id)
+    this.logins?.onArchived(id)
     this.update(id, { archivedAt: now(), status: "stopped" })
   }
 

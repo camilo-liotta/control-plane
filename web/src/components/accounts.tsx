@@ -1,8 +1,7 @@
-import { Check, ChevronsUpDown, Copy, FolderCog, LogIn, RefreshCw, Settings2, Trash2, Users } from "lucide-react"
+import { Check, ChevronsUpDown, FolderCog, LogIn, RefreshCw, Settings2, Trash2, Users } from "lucide-react"
 import { useCallback, useEffect, useState } from "react"
 import { toast } from "sonner"
 
-import { loginCommands } from "@shared/account-login"
 import type { Account, AccountAuth } from "@shared/types"
 
 import { EngramLine } from "@/components/engram"
@@ -28,7 +27,7 @@ import { Field, FieldDescription, FieldGroup, FieldLabel, FieldSeparator } from 
 import { Input } from "@/components/ui/input"
 import { LoadError } from "@/components/ui/load-error"
 import { Spinner } from "@/components/ui/spinner"
-import { copy } from "@/components/tools/cli-login"
+import { AccountLogin } from "@/components/tools/cli-login"
 import { api } from "@/lib/api"
 import { toneSoft } from "@/lib/status"
 import { shortPath } from "@/lib/format"
@@ -52,35 +51,9 @@ function Initial({ name, className }: { name: string; className?: string }) {
 
 export function authLine(auth: AccountAuth | null): string {
   if (!auth) return "Verificando…"
+  if (auth.expired) return "Perdió el login"
   if (!auth.loggedIn) return "Sin login"
   return [auth.email, auth.subscription].filter(Boolean).join(" · ") || "Logueada"
-}
-
-/** Los comandos para loguear una cuenta desde una terminal (en Windows, uno por terminal). */
-function LoginCommands({ account }: { account: { configDir: string; isDefault: boolean } }) {
-  const commands = loginCommands(account.configDir, account.isDefault)
-  if (!commands.length) return <>claude</>
-  return (
-    <>
-      {commands.length > 1 ? " uno de estos, según tu terminal:" : null}
-      {commands.map((c) => (
-        <span key={c.label ?? "cmd"} className="mt-1 flex items-start gap-1">
-          {c.label && <span className="w-20 shrink-0 pt-0.5 text-2xs">{c.label}</span>}
-          <code className="rounded-md bg-muted px-1 py-0.5 font-mono break-words text-foreground">{c.command}</code>
-          <Button
-            size="icon-xs"
-            variant="ghost"
-            className="shrink-0"
-            aria-label={c.label ? `Copiar el comando de ${c.label}` : "Copiar el comando"}
-            title="Copiar el comando"
-            onClick={() => copy(c.command)}
-          >
-            <Copy />
-          </Button>
-        </span>
-      ))}
-    </>
-  )
 }
 
 /** Selector de cuenta de Claude Code, como el de organizaciones. Filtra los proyectos por cuenta. */
@@ -90,7 +63,7 @@ export function AccountSwitcher() {
   const ui = useUi()
   const manage = useCan("manage")
   if (!current) return null
-  const needsLogin = Boolean(current.auth && !current.auth.loggedIn)
+  const needsLogin = Boolean(current.auth && (!current.auth.loggedIn || current.auth.expired))
   return (
     <>
     <DropdownMenu>
@@ -139,7 +112,7 @@ export function AccountSwitcher() {
         )}
       </DropdownMenuContent>
     </DropdownMenu>
-    {/* Sin login, las sesiones de esta cuenta no arrancan: te espera y frena, por eso va en ámbar. */}
+    {/* Sin login (o con el login perdido), las sesiones de esta cuenta no andan: te espera y frena, por eso va en ámbar. */}
     {needsLogin && manage && (
       <button
         type="button"
@@ -150,7 +123,7 @@ export function AccountSwitcher() {
         )}
       >
         <LogIn className="size-3.5 shrink-0" />
-        <span className="min-w-0 flex-1 truncate">Loguear la cuenta</span>
+        <span className="min-w-0 flex-1 truncate">{current.auth?.expired ? "Claude Code perdió el login" : "Loguear la cuenta"}</span>
       </button>
     )}
     </>
@@ -208,23 +181,12 @@ function AccountRow({ account }: { account: Account }) {
                 {shortPath(account.configDir)}
                 {account.bin ? ` · ${account.bin}` : ""}
               </p>
-              <p className={cn("text-xs", account.auth && !account.auth.loggedIn ? "text-status-attention" : "text-muted-foreground")}>
+              <p className={cn("text-xs", account.auth && (!account.auth.loggedIn || account.auth.expired) ? "text-status-attention" : "text-muted-foreground")}>
                 {authLine(account.auth)}
                 {account.auth?.organization ? ` · ${account.auth.organization}` : ""}
               </p>
-              {account.auth && !account.auth.loggedIn && (
-                <ol className="mt-2 list-decimal space-y-1 pl-4 text-xs text-muted-foreground">
-                  <li>
-                    En una terminal, corré
-                    {loginCommands(account.configDir, account.isDefault).length > 1 ? null : " "}
-                    <LoginCommands account={account} />
-                  </li>
-                  <li>
-                    Adentro, escribí <code className="font-mono">/login</code> y seguí los pasos en el navegador.
-                  </li>
-                  <li>Volvé acá y tocá "Volver a verificar los logins".</li>
-                </ol>
-              )}
+              {/* Reautenticar desde acá: el link, el campo del código y el estado; la terminal queda como alternativa. */}
+              <AccountLogin account={account} quiet named={false} className="mt-2" />
               <EngramLine account={account} />
             </>
           )}
