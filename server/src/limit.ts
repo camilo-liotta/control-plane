@@ -59,16 +59,24 @@ export const limitContinuePrompt = (kind: LimitKind) =>
 
 /** Lo que frena un envío: el límite de la cuenta o, en un límite de un modelo, el de la sesión. */
 export interface Blocked {
-  kind: LimitKind
+  /** "login": Claude Code perdió el login de la cuenta (ver login-watch.ts): no se manda nada hasta que vuelva, como con un límite. */
+  kind: LimitKind | "login"
   resetsAt: number
   source: LimitSource
 }
+
+/** Lo que frena un envío a una cuenta que perdió el login (no hay hora de renovación: sale cuando LoginWatch ve el login de vuelta). */
+const LOGIN_BLOCK: Blocked = { kind: "login", resetsAt: 0, source: "fallback" }
 
 /** Se intentó mandarle algo a una sesión sin uso. */
 export class LimitedError extends Error {
   blocked: Blocked
   constructor(blocked: Blocked) {
-    super(`${headline(blocked.kind)}: no se manda nada hasta que se renueve, ${untilText(blocked.resetsAt)} (o tocá «Reintentar ahora»).`)
+    super(
+      blocked.kind === "login"
+        ? "Claude Code perdió el login de la cuenta: no se manda nada hasta que se reautentique (podés escribirle a mano a la sesión)."
+        : `${headline(blocked.kind)}: no se manda nada hasta que se renueve, ${untilText(blocked.resetsAt)} (o tocá «Reintentar ahora»).`
+    )
     this.name = "LimitedError"
     this.blocked = blocked
   }
@@ -126,6 +134,10 @@ export interface UsageLimitsDeps {
   retryMs?: number
   /** Cuánto se espera a ver si lo que se mandó al renovarse vuelve a cortarse (PROBE_MS). */
   probeMs?: number
+  /** Si Claude Code perdió el login de esa cuenta (ver login-watch.ts): lo que no escribe el usuario a mano espera a que vuelva. */
+  loginExpired?: (accountId: string) => boolean
+  /** Marca una sesión que estaba trabajando para que siga cuando vuelva el login (ver login-watch.ts). */
+  adoptLogin?: (sessionId: string) => boolean
 }
 
 export class UsageLimits {
@@ -162,6 +174,8 @@ export class UsageLimits {
   /** Cuentas que se volvieron a probar a ciegas: si se vuelven a cortar es la misma tanda (un solo aviso y un solo lapso anotado). */
   private probing = new Map<string, { since: number; at: number }>()
   private disposed = false
+  private loginExpired: (accountId: string) => boolean
+  private adoptLogin: (sessionId: string) => boolean
 
   constructor(deps: UsageLimitsDeps) {
     this.db = deps.db
@@ -187,6 +201,8 @@ export class UsageLimits {
         this.db.deleteHeld(row.id)
       }
     }
+    this.loginExpired = deps.loginExpired ?? (() => false)
+    this.adoptLogin = deps.adoptLogin ?? (() => false)
     this.sessions.limits = this
   }
 
@@ -237,9 +253,12 @@ export class UsageLimits {
   }
 
   /** Lo que frena a esa sesión: el límite de su cuenta o, en un límite de un modelo, el suyo. null: se le puede escribir. */
-  blocking(rec: SessionRecord): Blocked | null {
-    const account = this.limits.get(this.sessions.accountOf(rec))
+  blocking(rec: SessionRecord, opts: { manual?: boolean } = {}): Blocked | null {
+    const accountId = this.sessions.accountOf(rec)
+    const account = this.limits.get(accountId)
     if (account) return account
+    // Sin login, tampoco se manda nada solo (pasos de planes, propuestas, lotes, el «seguí» de un reinicio). Lo que escribís vos a mano sí pasa.
+    if (!opts.manual && this.loginExpired(accountId)) return LOGIN_BLOCK
     const own = rec.limited
     if (own && own.kind === "other" && this.clock() < this.resumeAt(own)) return own
     return null
@@ -405,7 +424,9 @@ export class UsageLimits {
     }
     if (rec && this.sessions.blockedFor(id, text, opts)) return { held: this.hold(id, text, opts), note: this.heldNote(rec) }
     // Ya se renovó, pero todavía quedan mensajes en espera: este sale después de ellos, en orden.
-    if (rec && !opts.bypassLimit && this.held.has(id)) {
+    // (Lo que escribís a mano con la cuenta sin login no espera detrás de lo retenido por el login: pasa.)
+    const manualNow = opts.origin === "user" && !this.limits.has(this.sessions.accountOf(rec!)) && this.loginExpired(this.sessions.accountOf(rec!))
+    if (rec && !opts.bypassLimit && !manualNow && this.held.has(id)) {
       const held = this.hold(id, text, opts)
       void this.sendHeld(id)
       return { held, note: "Sale en un momento, después de los que estaban en espera." }
@@ -414,6 +435,7 @@ export class UsageLimits {
   }
 
   /** La sesión se cortó por el límite de uso (o su cuenta está sin uso): se retoma sola cuando se renueve. */
+  /** Se cortó por el límite de uso o, si la cuenta perdió el login, por eso (se marca con adopt). */
   cutByLimit(id: string): boolean {
     const rec = this.db.getSession(id)
     return Boolean(rec && (rec.limited?.interrupted || this.blocking(rec)))
@@ -464,6 +486,7 @@ export class UsageLimits {
   /** Cuándo se manda lo retenido (el texto que ve quien escribió). */
   heldNote(rec: SessionRecord): string {
     const b = this.blocking(rec)
+    if (b?.kind === "login") return "Queda en espera: se envía cuando vuelva el login de Claude Code."
     return b ? `Queda en espera: se envía cuando se renueve el uso, ${whenText(b.resetsAt, this.clock())}.` : "Queda en espera."
   }
 
@@ -518,6 +541,14 @@ export class UsageLimits {
       this.ticking = false
       this.arm()
     }
+  }
+
+  /** Volvió el login de la cuenta: sale lo que estaba retenido y los pasos de planes y lotes que esperaban (ver login-watch.ts). */
+  onLoginBack(accountId: string) {
+    if (this.disposed || this.limits.has(accountId)) return
+    if (!this.toRelease.includes(accountId)) this.toRelease.push(accountId)
+    this.o.onLimitCleared(accountId)
+    this.kick()
   }
 
   /** Se renovó el uso de la cuenta (o lo pidió el usuario con «Reintentar ahora»): sale lo que estaba retenido. */
@@ -657,7 +688,7 @@ export class UsageLimits {
       }
     }
     if (probe) await this.settle(accountId)
-    if (this.limits.has(accountId) || this.disposed) return
+    if (this.limits.has(accountId) || this.loginExpired(accountId) || this.disposed) return
     this.o.onLimitCleared(accountId)
     for (const [sessionId, list] of [...this.held]) {
       const rec = this.db.getSession(sessionId)
@@ -685,7 +716,7 @@ export class UsageLimits {
   /** Espera un rato a ver si la cuenta vuelve a quedar sin uso (el rechazo de la API llega en segundos). */
   private async settle(accountId: string) {
     const end = this.clock() + this.probeMs
-    while (this.clock() < end && !this.limits.has(accountId) && !this.disposed) await sleep(Math.min(50, this.probeMs))
+    while (this.clock() < end && !this.limits.has(accountId) && !this.loginExpired(accountId) && !this.disposed) await sleep(Math.min(50, this.probeMs))
   }
 
   /** Manda los mensajes en espera de una sesión, en orden y de a uno (con `one`, solo el primero). */
@@ -786,6 +817,8 @@ export class UsageLimits {
   adopt(sessionId: string): boolean {
     const rec = this.db.getSession(sessionId)
     const account = rec ? this.limits.get(this.sessions.accountOf(rec)) : undefined
+    // Sin login en lugar de sin uso: la marca es la del login (sigue cuando vuelva).
+    if (rec && !account && !rec.archivedAt && !rec.limited && this.loginExpired(this.sessions.accountOf(rec))) return this.adoptLogin(sessionId)
     if (!rec || rec.archivedAt || rec.limited || !account) return false
     this.sessions.update(sessionId, { limited: { kind: account.kind, resetsAt: account.resetsAt, source: account.source, since: account.since, interrupted: true } })
     return true

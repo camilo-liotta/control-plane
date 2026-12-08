@@ -217,6 +217,8 @@ async function main() {
     },
     accountName: (id) => accounts.get(id)?.name ?? "de siempre",
     // Solo para las pruebas de punta a punta (scripts/ux/e2e-limite.mjs): los tiempos de verdad son de minutos.
+    loginExpired: (id) => accounts.expiredInfo(id) !== null,
+    adoptLogin: (sessionId): boolean => loginWatch.adopt(sessionId),
     ...(process.env.CONTROL_PLANE_LIMIT_FAST === "1" ? { sweepMs: 400, gapMs: 300, announceMs: 300, marginMs: 300, retryMs: 3000, probeMs: 700 } : {}),
   })
   // Claude Code perdió el login de una cuenta: la deja vencida, frena a sus sesiones y las retoma cuando vuelve (ver login-watch.ts).
@@ -230,7 +232,8 @@ async function main() {
       const a = accounts.get(id)
       if (a) hub.broadcast({ type: "account", account: accounts.view(a, sessions.usageFor(a.id), sessions.limitFor(a.id)) })
     },
-    resumeEnabled: () => limits.settings().resumeOnRenewal,
+    resumeEnabled: (): boolean => limits.settings().resumeOnRenewal,
+    onRestored: (id) => limits.onLoginBack(id),
     ...(process.env.CONTROL_PLANE_LIMIT_FAST === "1" ? { pollMs: 400, gapMs: 300 } : {}),
   })
   const compaction = new Compaction({

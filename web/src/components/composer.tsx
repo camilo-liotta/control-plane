@@ -16,6 +16,7 @@ import { freshFiles, registerDropTarget } from "@/lib/desktop-drop"
 import { clipboardImages, formatSize, prepareUpload, shrunkText, VISION_TYPES } from "@/lib/files"
 import { limitWhen } from "@/lib/limit"
 import { inDesktop } from "@/lib/notify"
+import { useLoginAccount } from "@/components/tools/cli-login"
 import { useStore } from "@/lib/store"
 import { toneSoft } from "@/lib/status"
 import { useUi } from "@/lib/ui"
@@ -98,6 +99,8 @@ function rank(commands: SlashCommand[], query: string): SlashCommand[] {
  * Acepta adjuntos (botón, pegar o arrastrar) y autocompleta los slash commands.
  */
 export function Composer({ session, dropTarget }: { session: Session; dropTarget?: React.RefObject<HTMLElement | null> }) {
+  const loginAccount = useLoginAccount(session.projectId)
+  const accountLost = Boolean(loginAccount?.auth?.expired)
   const [text, setText] = useState(() => drafts.get(session.id) ?? "")
   const [pending, setPending] = useState<Pending[]>([])
   const [sending, setSending] = useState(false)
@@ -322,8 +325,10 @@ export function Composer({ session, dropTarget }: { session: Session; dropTarget
     ? session.external
       ? null
       : "La sesión está detenida: tu mensaje la reanuda."
-    : session.loginLost
-      ? "Claude Code perdió el login de la cuenta: reautenticala para que la sesión siga."
+    : session.loginLost || accountLost
+      ? session.loginLost
+        ? "Claude Code perdió el login de la cuenta: reautenticala para que la sesión siga."
+        : "Claude Code perdió el login de la cuenta: lo que escribas se prueba, pero no sale nada solo hasta reautenticar."
     : session.limited
       ? `Sin uso: lo que escribas queda en cola y sale ${session.limited.source === "fallback" ? "cuando vuelva el uso" : limitWhen(session.limited.resetsAt)}.`
       : busy

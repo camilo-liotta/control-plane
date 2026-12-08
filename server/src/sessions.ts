@@ -1239,7 +1239,8 @@ export class SessionManager extends EventEmitter<{
   blockedFor(id: string, text: string, opts: SendOptions) {
     if (opts.bypassLimit || text === "/clear" || !this.limits) return null
     const rec = this.db.getSession(id)
-    return rec ? this.limits.blocking(rec) : null
+    // Un mensaje que escribe el usuario a mano pasa aunque la cuenta haya perdido el login (puede querer probar).
+    return rec ? this.limits.blocking(rec, { manual: opts.origin === "user" }) : null
   }
 
   /**
