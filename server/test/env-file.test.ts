@@ -97,9 +97,10 @@ describe("env-file: serialización", () => {
   })
 
   it("un valor que ya no entra sin comillas se cita, y vuelve igual al leerlo", () => {
-    for (const value of ["con espacios", "a#b c", 'con "comillas"', "it's", "", "x\\ny", " arriba", "$VAR", "línea\nnueva"]) {
+    for (const value of ["con espacios", "a#b c", 'con "comillas"', "it's", "", "x\\ny", " arriba", "$VAR", "línea\nnueva", "abc\\", "C:\\dir\\", "x'\\\"y", "\\\\doble", "p'\\\"\nEVIL=pwned\nq"]) {
       const out = serializeEnv(setEnvValue(parseEnv("A=1\n"), 0, value))
       assert.equal(envVars(parseEnv(out))[0]!.value, value, JSON.stringify(out))
+      assert.equal(envVars(parseEnv(out)).length, 1, `no agrega variables: ${JSON.stringify(out)}`)
     }
   })
 

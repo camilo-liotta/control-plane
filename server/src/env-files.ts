@@ -3,6 +3,7 @@ import fs from "node:fs"
 import path from "node:path"
 
 import { gitStrict } from "./git.ts"
+import { addEnvVar, isValidEnvKey, parseEnv, serializeEnv, setEnvValue } from "./shared/env-file.ts"
 import type { EnvFile, EnvFileContent } from "./shared/types.ts"
 
 /**
@@ -335,6 +336,33 @@ export async function readEnvFile(root: string, input: unknown): Promise<EnvFile
  * se escribe el destino y el enlace queda como estaba.
  */
 export async function writeEnvFile(root: string, input: unknown, text: unknown, baseHash: unknown): Promise<EnvFileContent> {
+  return withLock(await lockKey(root, input), () => writeLocked(root, input, text, baseHash))
+}
+
+/**
+ * Un candado en memoria por archivo: dos escrituras a la vez (el editor y una carga de secretos, o dos cargas)
+ * se hacen una detrás de otra. El hash cubre lo que cambia afuera del server; esto cubre lo de adentro, donde
+ * entre el chequeo del hash y el rename hay un instante en el que dos escrituras que leyeron lo mismo se pisarían.
+ */
+const locks = new Map<string, Promise<unknown>>()
+async function withLock<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const before = locks.get(key) ?? Promise.resolve()
+  const run = before.catch(() => {}).then(fn)
+  const tail = run.catch(() => {})
+  locks.set(key, tail)
+  try {
+    return await run
+  } finally {
+    if (locks.get(key) === tail) locks.delete(key)
+  }
+}
+
+async function lockKey(root: string, input: unknown): Promise<string> {
+  const segs = parseEnvPath(input)
+  return path.join(await realRoot(root), ...segs)
+}
+
+async function writeLocked(root: string, input: unknown, text: unknown, baseHash: unknown): Promise<EnvFileContent> {
   if (typeof text !== "string") throw new EnvFileError(400, "Falta el texto")
   if (typeof baseHash !== "string" || !baseHash) throw new EnvFileError(400, "Falta el hash base")
   const data = Buffer.from(text, "utf8")
@@ -422,4 +450,75 @@ export async function createEnvFile(root: string, input: unknown, from?: unknown
   const stat = await fh.stat()
   await fh.close()
   return { path: segs.join("/"), text: seed.toString("utf8"), mtimeMs: stat.mtimeMs, hash: hashOf(seed) }
+}
+
+/**
+ * Para validar un destino antes de pedir nada: la ruta es de un `.env` válido, su carpeta existe en el
+ * proyecto y, si el archivo ya existe, es uno que se puede abrir. El archivo puede no existir todavía.
+ */
+export async function checkEnvTarget(root: string, input: unknown): Promise<void> {
+  const segs = parseEnvPath(input)
+  const rootReal = await realRoot(root)
+  const dir = await resolveDir(rootReal, segs.slice(0, -1))
+  try {
+    await fs.promises.lstat(path.join(dir, segs[segs.length - 1]))
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === "ENOENT") return
+    throw new EnvFileError(400, "No se pudo mirar el archivo")
+  }
+  await resolveExisting(root, input)
+}
+
+/**
+ * Pone `KEY=value` en un `.env`: cambia solo esa línea (la última, si la clave está repetida) o la agrega al
+ * final, y deja el resto como estaba. Si el archivo no existe lo crea con 0600. Si alguien lo cambia mientras
+ * tanto, vuelve a leerlo y reintenta. Nunca lleva el valor a un error.
+ */
+export async function upsertEnvValue(root: string, input: unknown, key: string, value: string): Promise<void> {
+  if (!isValidEnvKey(key)) throw new EnvFileError(400, "La clave no es válida")
+  // Leer, cambiar y escribir es una sola operación para quien más escriba este archivo desde acá.
+  return withLock(await lockKey(root, input), () => upsertLocked(root, input, key, value))
+}
+
+async function upsertLocked(root: string, input: unknown, key: string, value: string): Promise<void> {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    let cur: EnvFileContent
+    try {
+      cur = await readEnvFile(root, input)
+    } catch (err) {
+      if (!(err instanceof EnvFileError) || err.status !== 404) throw err
+      try {
+        cur = await createEnvFile(root, input)
+      } catch (e) {
+        if (e instanceof EnvFileError && e.code === "exists") continue
+        throw e
+      }
+    }
+    const doc = parseEnv(cur.text)
+    let last = -1
+    doc.entries.forEach((e, i) => {
+      if (e.kind === "var" && e.key === key) last = i
+    })
+    const text = serializeEnv(last >= 0 ? setEnvValue(doc, last, value) : addEnvVar(doc, key, value))
+    if (text === cur.text) return
+    try {
+      await writeLocked(root, input, text, cur.hash)
+      return
+    } catch (err) {
+      if (err instanceof EnvFileError && err.code === "changed_on_disk") continue
+      throw err
+    }
+  }
+  throw new EnvFileError(409, "El archivo no paró de cambiar", "changed_on_disk")
+}
+
+/** ¿Está el archivo en git? Lo que se guarde ahí se commitea. Sin git o fuera de un repo, no. */
+export async function isTracked(root: string, input: unknown): Promise<boolean> {
+  const segs = parseEnvPath(input)
+  try {
+    const out = await gitStrict(await realRoot(root), ["ls-files", "-z", "--", `:(literal)${segs.join("/")}`])
+    return out.length > 0
+  } catch {
+    return false
+  }
 }

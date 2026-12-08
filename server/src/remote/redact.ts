@@ -70,6 +70,8 @@ export function redactSnapshot(s: Snapshot): Snapshot {
     accounts: s.accounts.map(redactAccount),
     environments: s.environments.map(redactEnvironment),
     apps: s.apps.map(redactApp),
+    // Los pedidos de secretos (con los comandos y rutas de esta máquina) no se ven desde afuera.
+    secretRequests: [],
     meta: redactMeta(s.meta),
   }
 }

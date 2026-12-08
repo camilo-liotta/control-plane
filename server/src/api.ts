@@ -28,6 +28,7 @@ import type { Clis } from "./clis.ts"
 import { startAccountLogin } from "./login-watch.ts"
 import type { UserTasks } from "./user-tasks.ts"
 import { BLOCKED_BY_LOGIN, LoginBlockedError, type Logins } from "./logins.ts"
+import type { SecretRequests } from "./secret-requests.ts"
 import type { Environments } from "./environments.ts"
 import type { SkillMarket } from "./skill-market.ts"
 import { redactSnapshot } from "./remote/redact.ts"
@@ -50,6 +51,7 @@ export interface Deps {
   clis: Clis
   tasks: UserTasks
   logins: Logins
+  secretRequests: SecretRequests
   environments: Environments
   editor: Editor
   apps: Apps
@@ -65,7 +67,7 @@ const DAY = 24 * 60 * 60 * 1000
 
 const DEFAULT_APP_SETTINGS: AppSettings = { resumeOnRenewal: true }
 
-export function snapshot({ db, sessions, orchestration, accounts, compaction, tasks, logins, environments, apps }: Deps): Snapshot {
+export function snapshot({ db, sessions, orchestration, accounts, compaction, tasks, logins, secretRequests, environments, apps }: Deps): Snapshot {
   return {
     projects: db.listProjects().map((p) => orchestration.projectView(p)),
     sessions: sessions.list(),
@@ -75,6 +77,7 @@ export function snapshot({ db, sessions, orchestration, accounts, compaction, ta
     compactions: compaction.list(),
     tasks: tasks.list(),
     loginRequests: logins.list(),
+    secretRequests: secretRequests.list(),
     environments: environments.list(),
     apps: apps.all(),
     turns: sessions.turns(),
@@ -101,7 +104,7 @@ function isGitRepo(dir: string) {
 }
 
 export function registerApi(app: FastifyInstance, deps: Deps) {
-  const { db, sessions, orchestration, attachments, accounts, compaction, tools, overview, skillMarket, clis, tasks, logins, environments, editor, apps } = deps
+  const { db, sessions, orchestration, attachments, accounts, compaction, tools, overview, skillMarket, clis, tasks, logins, secretRequests, environments, editor, apps } = deps
   const fileRefs = new PathResolver()
 
   // ------------------------------------------------------------------ entornos (sin secretos, salvo /secret)
@@ -1119,6 +1122,11 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
   )
 
   // El usuario dice que un pedido de login ya no hace falta.
+  // Pedidos de secretos (request_secrets). El cuerpo de submit lleva los valores: nada lo registra ni lo repite, y desde un dispositivo remoto no existe.
+  app.post<{ Params: { id: string }; Body: { values?: unknown } }>("/api/secret-requests/:id/submit", (req, reply) =>
+    guard(reply, () => secretRequests.submit(req.params.id, req.body?.values))
+  )
+  app.post<{ Params: { id: string } }>("/api/secret-requests/:id/dismiss", (req, reply) => guard(reply, () => secretRequests.dismiss(req.params.id)))
   app.post<{ Params: { id: string } }>("/api/login-requests/:id/dismiss", (req, reply) => guard(reply, () => logins.dismiss(req.params.id)))
 
   app.post<{ Params: { id: string } }>("/api/drafts/:id/discard", (req, reply) =>

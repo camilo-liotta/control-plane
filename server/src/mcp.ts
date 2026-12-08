@@ -8,6 +8,7 @@ import { version } from "./config.ts"
 import type { Clis } from "./clis.ts"
 import type { UserTasks } from "./user-tasks.ts"
 import type { Logins } from "./logins.ts"
+import type { SecretRequests } from "./secret-requests.ts"
 import type { Environments } from "./environments.ts"
 import type { Db, SessionRecord } from "./db.ts"
 import type { Orchestration } from "./orchestration.ts"
@@ -199,7 +200,7 @@ function wrap<A>(fn: (args: A) => string | Promise<string>) {
   }
 }
 
-type McpDeps = { db: Db; sessions: SessionManager; orchestration: Orchestration; clis?: Clis; tasks?: UserTasks; logins?: Logins; environments?: Environments; apps?: Apps }
+type McpDeps = { db: Db; sessions: SessionManager; orchestration: Orchestration; clis?: Clis; tasks?: UserTasks; logins?: Logins; secretRequests?: SecretRequests; environments?: Environments; apps?: Apps }
 
 /** Herramientas de control-plane que ve cada sesión según su rol. `record` anota el hash del esquema de cada una. */
 function buildServer(self: SessionRecord, deps: McpDeps, record?: Record<string, string>): McpServer {
@@ -329,6 +330,51 @@ function buildServer(self: SessionRecord, deps: McpDeps, record?: Record<string,
         const list = await clis.summary()
         return deps.logins ? `${list}\n${await deps.logins.claudeLine(self.projectId)}` : list
       })
+    )
+  }
+
+  if (deps.secretRequests) {
+    const secretRequests = deps.secretRequests
+    const target = z.discriminatedUnion("kind", [
+      z.object({
+        kind: z.literal("env"),
+        path: z.string().min(1).describe('Ruta del .env, relativa a la base y con "/" (ej. ".env.local", "server/.env"). Se crea con permisos 0600 si no existe (la carpeta tiene que existir).'),
+        key: z.string().nullable().optional().describe("El nombre de la variable en ese .env, si es otro que la clave del campo."),
+        base: z.enum(["project", "session"]).optional().describe('"project" (por defecto): la carpeta del proyecto. "session": la carpeta (worktree) de tu sesión.'),
+      }),
+      z.object({
+        kind: z.literal("command"),
+        command: z.string().min(1).max(2000).describe("El comando que guarda el valor (ej. `gh secret set STRIPE_KEY`, `vercel env add STRIPE_KEY production`). Se corre con /bin/sh -c, sin terminal. NUNCA le pongas el valor adentro: lo recibe por stdin o en $CP_SECRET. Preferí stdin; si usás $CP_SECRET, que no vaya como argumento de otro programa (`--token \"$CP_SECRET\"`): cualquiera en la máquina lo ve en la lista de procesos. Usalo en una redirección o con `<<<`."),
+        input: z.enum(["stdin", "env"]).optional().describe('"stdin" (por defecto): el valor entra por la entrada estándar, sin salto de línea final. "env": está en la variable $CP_SECRET.'),
+        cwd: z.enum(["project", "session"]).optional().describe('Dónde correrlo: "project" (por defecto) o "session" (tu carpeta).'),
+      }),
+    ])
+    server.registerTool(
+      "request_secrets",
+      {
+        title: "Pedirle secretos al usuario",
+        description:
+          "Le pide al usuario un token, una clave o cualquier secreto sin que pase por la conversación: en tu mensaje aparece una tarjeta donde los escribe, y control-plane los lleva solo a donde indiques (un .env, o un comando que los guarda en el secret manager). Los valores no los ves ni quedan en el chat; cuando termina te llega un aviso con qué quedó dónde y qué falló. Usalo siempre que necesites un secreto: nunca le pidas que lo pegue en el chat ni lo escribas vos. Para que el código lo use, leelo del .env o del secret manager.",
+        inputSchema: {
+          title: z.string().min(1).describe("Qué se carga, en pocas palabras (ej. \"Claves de Stripe\")."),
+          why: z.string().optional().describe("Para qué hace falta, en una línea."),
+          fields: z
+            .array(
+              z.object({
+                key: z.string().min(1).describe("Nombre del valor (ej. STRIPE_SECRET_KEY): letras, números y _, sin empezar con número, único en el pedido. Es también el nombre de la variable en los .env."),
+                label: z.string().optional().describe("Cómo se lo explicás al usuario."),
+                hint: z.string().optional().describe("De dónde sacarlo (puede llevar un link) o qué formato tiene."),
+                pattern: z.string().optional().describe("Expresión regular que el valor tiene que cumplir (sin anclas implícitas; ponelas vos). Simple, sin cuantificadores anidados."),
+                generate: z.boolean().optional().describe("true: la tarjeta ofrece generar un valor aleatorio (para secretos que solo tienen que ser random, como un JWT_SECRET)."),
+                optional: z.boolean().optional().describe("true si puede quedar vacío."),
+                targets: z.array(target).min(1).max(5).describe("Adónde va el valor (al menos uno)."),
+              })
+            )
+            .min(1)
+            .max(10),
+        },
+      },
+      wrap((args: { title: string; why?: string; fields: unknown[] }) => secretRequests.request(self, args))
     )
   }
 

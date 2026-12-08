@@ -49,6 +49,8 @@ export const POLICY: Readonly<Record<string, Tier>> = {
   "POST /api/drafts/:id/plan/pause": "respond",
   "POST /api/drafts/:id/plan/cancel": "respond",
   "DELETE /api/projects/:id/afk": "respond",
+  // Descartar un pedido de secretos (no lleva valores).
+  "POST /api/secret-requests/:id/dismiss": "respond",
   // Cerrar la sesión de este dispositivo (solo existe en el listener remoto).
   "POST /api/remote/logout": "respond",
 
@@ -126,6 +128,8 @@ export const POLICY: Readonly<Record<string, Tier>> = {
   "POST /api/projects": "never",
   "DELETE /api/projects/:id": "never",
   "PATCH /api/projects/:id": "never",
+  // Los secretos solo se cargan desde esta máquina.
+  "POST /api/secret-requests/:id/submit": "never",
   "GET /api/projects/:id/apps": "never",
   "GET /api/projects/:id/env-files": "never",
   "POST /api/projects/:id/env-files": "never",
