@@ -188,8 +188,22 @@ export interface Session {
   scheduled: ScheduledItem[]
   /** Sin uso: la cuenta (o, en un límite de un modelo, esta sesión) está frenada hasta que se renueve. null = anda. */
   limited: SessionLimit | null
+  /** Claude Code perdió el login de la cuenta mientras esta sesión trabajaba (ver login-watch.ts). null = anda. */
+  loginLost: SessionLoginLost | null
   /** Mensajes tuyos que esperan a que se renueve el uso (salen solos al renovarse). */
   held: HeldMessage[]
+}
+
+/** La sesión se frenó porque la cuenta de Claude Code perdió el login. */
+export interface SessionLoginLost {
+  accountId: string
+  since: number
+  /** El turno se cortó por el error de autenticación: al volver el login se le pide que siga. */
+  interrupted: boolean
+  /** Sigue sola al volver el login (el ajuste "Retomar solas" está prendido, el turno se cortó y no la detuviste). */
+  willResume: boolean
+  /** El error tal cual, para mostrarlo. */
+  message: string
 }
 
 /**
@@ -389,6 +403,11 @@ export interface AccountAuth {
   subscription?: string
   method?: string
   error?: string
+  /**
+   * Claude Code perdió el login de esta cuenta (un turno terminó con un error de autenticación: la sesión de OAuth venció y no
+   * se pudo renovar, o se revocó). `claude auth status` puede seguir diciendo loggedIn: true: esto manda. Se apaga cuando vuelve el login.
+   */
+  expired?: { since: number; message: string }
 }
 
 /** Una cuenta de Claude Code (un directorio de configuración con su login). */
@@ -887,6 +906,8 @@ export type TimelineEvent =
       error?: string
       /** El turno se cortó porque se acabó el uso (ver LimitKind). */
       limit?: LimitKind
+      /** El turno se cortó porque Claude Code perdió el login de la cuenta (ver login-watch.ts). */
+      loginLost?: boolean
     }
   | {
       kind: "question"
@@ -1284,6 +1305,8 @@ export interface CliJob {
   code: string | null
   startedAt: number
   endedAt: number | null
+  /** El login de la cuenta de Claude Code de ese id (cliId "claude"). null en los CLIs del catálogo. */
+  accountId: string | null
 }
 
 export interface CliView {

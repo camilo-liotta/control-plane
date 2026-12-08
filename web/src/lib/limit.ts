@@ -1,4 +1,4 @@
-import type { Account, AccountLimit, LimitKind, Session, SessionLimit } from "@shared/types"
+import type { Account, AccountLimit, LimitKind, Session, SessionLimit, SessionLoginLost } from "@shared/types"
 
 const HOUR = new Intl.DateTimeFormat("es-AR", { hour: "2-digit", minute: "2-digit", hour12: false })
 const DAY = new Intl.DateTimeFormat("es-AR", { weekday: "short", day: "numeric", month: "short" })
@@ -40,6 +40,12 @@ export function limitTitle(l: Window & { interrupted?: boolean; willResume?: boo
   const when = l.source === "fallback" ? `No se sabe cuándo se renueva: se vuelve a probar a las ${HOUR.format(new Date(l.resetsAt))}.` : `Se renueva ${FULL.format(new Date(l.resetsAt))}.`
   const after = l.willResume ? "La sesión sigue sola cuando se renueve." : l.interrupted ? "La sesión no sigue sola: escribile cuando se renueve." : "Lo que le escribas queda en espera hasta entonces."
   return `${what} ${when} ${after}`
+}
+
+/** Por qué está frenada una sesión cuya cuenta perdió el login, y qué pasa con ella (para el `title` de la pastilla). */
+export function loginLostTitle(l: Pick<SessionLoginLost, "interrupted" | "willResume">): string {
+  const after = l.willResume ? "La sesión sigue sola cuando vuelva el login." : l.interrupted ? "La sesión no sigue sola: escribile cuando vuelva el login." : "Lo que le escribas va a fallar hasta que vuelva el login."
+  return `Claude Code perdió el login de la cuenta: reautenticala desde Cuentas. ${after}`
 }
 
 /** Las sesiones sin uso de una cuenta (por sesión, `limited` viene de la cuenta o de su propio límite). */

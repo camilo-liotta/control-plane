@@ -527,6 +527,8 @@ export function scrubSecrets(text: string): string {
     .replace(/\beyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9._-]+/g, "eyJ•••")
     .replace(/\b(sk|rk|pk)_(live|test)_[A-Za-z0-9]{8,}/g, "$1_$2_•••")
     .replace(/\b(AKIA|ASIA)[A-Z0-9]{16}\b/g, "$1•••")
+    // Claude Code: tokens de OAuth o de API (sk-ant-oat01-…, sk-ant-ort01-…, sk-ant-api03-…).
+    .replace(/\bsk-ant-[A-Za-z0-9_-]{6,}/g, "sk-ant-•••")
 }
 
 /** El comando de instalación para esta máquina, y si el dashboard lo puede correr (sin sudo). */
@@ -540,6 +542,13 @@ export function installFor(spec: CliSpec, platform: NodeJS.Platform = process.pl
 export function which(bin: string, envPath = process.env.PATH ?? "", opts: Pick<WhichOptions, "platform" | "exists"> = {}): string | null {
   const extraDirs = [path.join(os.homedir(), ".local", "bin"), path.join(os.homedir(), ".cargo", "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/snap/bin"]
   return whichAll(bin, { ...opts, env: { ...process.env, PATH: envPath }, extraDirs })[0] ?? null
+}
+
+/** Saca de lo que imprime un comando lo que se le contestó (por si lo repite). */
+function hideAnswers(output: string, answers: string[]): string {
+  let out = output
+  for (const a of answers) out = out.split(a).join("•••")
+  return out
 }
 
 /** Links y códigos de un login (el de dispositivo de gh, las URLs de gcloud) para mostrarlos a mano. */
@@ -594,6 +603,10 @@ const JOB_MAX_MS = 15 * 60_000
 interface JobRuntime {
   job: CliJob
   child: ChildProcess | null
+  /** Lo que imprimió, tal cual (el último tramo): los tokens partidos entre dos lecturas se limpian al juntarlos. */
+  raw: string
+  /** Lo que se le contestó por la entrada (el código de un login): si el comando lo repite, no se muestra. */
+  answers: string[]
   /** Quienes esperan que termine (una tarea que se cierra sola si el login sale bien). */
   waiters: ((job: CliJob) => void)[]
 }
@@ -749,6 +762,16 @@ export class Clis {
     return this.start(spec.id, "login", label, file, auth.login)
   }
 
+  /**
+   * Login de una cuenta de Claude Code: corre `<claude de la cuenta> auth login` con el entorno de esa cuenta (su CLAUDE_CONFIG_DIR,
+   * nunca el que haya heredado el server). Sin terminal, imprime el link de OAuth ("If the browser didn't open, visit: …") y
+   * espera el código por la entrada ("Paste code here if prompted >"): se contesta con `answer`. Es un job como los demás
+   * (mismo mapa, `waiters`, `onChange` y `onLoginDone`), con `cliId: "claude"` y el `accountId`.
+   */
+  loginAccount(account: { id: string; name: string; bin: string; env: Record<string, string> }): CliJob {
+    return this.start("claude", "login", `Claude Code · ${account.name}`, account.bin, ["auth", "login"], { accountId: account.id, env: account.env })
+  }
+
   /** Instala con el comando del catálogo, si no necesita sudo (si lo necesita, la UI te lo da para copiar). */
   install(id: string): CliJob {
     const spec = this.spec(id)
@@ -758,8 +781,10 @@ export class Clis {
     return this.start(spec.id, "install", spec.name, "/bin/sh", ["-c", inst.command])
   }
 
-  private start(cliId: string, kind: "login" | "install", label: string, file: string, args: string[]): CliJob {
-    const running = [...this.jobs.values()].find((j) => j.job.cliId === cliId && j.job.status === "running")
+  private start(cliId: string, kind: "login" | "install", label: string, file: string, args: string[], own: { accountId?: string; env?: Record<string, string> } = {}): CliJob {
+    const accountId = own.accountId ?? null
+    // Un login a la vez por CLI (y, en Claude Code, por cuenta: dos cuentas se pueden loguear a la vez).
+    const running = [...this.jobs.values()].find((j) => j.job.cliId === cliId && j.job.accountId === accountId && j.job.status === "running")
     if (running) return running.job
     const job: CliJob = {
       id: shortId("job_"),
@@ -774,13 +799,16 @@ export class Clis {
       code: null,
       startedAt: now(),
       endedAt: null,
+      accountId,
     }
-    const rt: JobRuntime = { job, child: null, waiters: [] }
+    const rt: JobRuntime = { job, child: null, raw: "", answers: [], waiters: [] }
     this.jobs.set(job.id, rt)
-    const child = spawn(file, args, { stdio: ["pipe", "pipe", "pipe"], env: childEnv({ NO_COLOR: "1" }) })
+    const child = spawn(file, args, { stdio: ["pipe", "pipe", "pipe"], env: childEnv({ NO_COLOR: "1", ...own.env }) })
     rt.child = child
+    child.stdin?.on("error", () => {})
     const append = (d: Buffer | string) => {
-      job.output = scrubSecrets((job.output + String(d)).slice(-16_000))
+      rt.raw = (rt.raw + String(d)).slice(-16_000)
+      job.output = hideAnswers(scrubSecrets(rt.raw), rt.answers)
       Object.assign(job, loginHints(job.output))
       this.opts.onChange?.()
     }
@@ -794,7 +822,7 @@ export class Clis {
       job.status = code === 0 ? "done" : "failed"
       job.exitCode = code
       job.endedAt = now()
-      if (error) job.output += `\n${error}`
+      if (error) job.output += `\n${scrubSecrets(error)}`
       rt.child = null
       // Después de un login o una instalación el estado cambió: la próxima vista lo vuelve a consultar.
       this.cache = null
@@ -868,13 +896,22 @@ export class Clis {
   /** Algunos logins preguntan algo (Y/n, elegir una opción): la respuesta va a su entrada. */
   answer(id: string, text: string) {
     const rt = this.jobs.get(id)
-    if (!rt?.child?.stdin || rt.job.status !== "running") throw new Error("Ese proceso ya terminó")
+    if (!rt?.child?.stdin?.writable || rt.job.status !== "running") throw new Error("Ese proceso ya terminó")
+    // El código de un login no se muestra ni se guarda en lo que imprime el comando.
+    if (rt.job.cliId === "claude" && text.trim().length >= 6) rt.answers.push(text.trim())
     rt.child.stdin.write(`${text}\n`)
   }
 
   cancel(id: string) {
     const rt = this.jobs.get(id)
-    if (rt?.child && rt.job.status === "running") rt.child.kill("SIGTERM")
+    const child = rt?.child
+    if (!child || rt.job.status !== "running") return
+    child.kill("SIGTERM")
+    // Si no se va, se lo fuerza: un login colgado bloquearía el siguiente de esa cuenta.
+    const force = setTimeout(() => {
+      if (rt.child === child) child.kill("SIGKILL")
+    }, 5000)
+    force.unref?.()
   }
 
   dispose() {

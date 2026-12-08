@@ -614,8 +614,8 @@ export class Plans {
     const step = d.steps[d.currentStep]
     if (!step) return
     if (this.reported.delete(d.id)) return this.decide(d.id)
-    // Se acabó el uso en medio del paso: sigue en curso y el plan no se pausa; la sesión retoma sola al renovarse (ver limit.ts).
-    if (info.limit) return
+    // Se acabó el uso (o se perdió el login) en medio del paso: sigue en curso y el plan no se pausa; la sesión retoma sola al renovarse (ver limit.ts).
+    if (info.limit || info.loginLost) return
     if (step.state !== "running") return
     // Interrumpido: el paso sigue siendo el que estaba (si le pedís que siga y reporta, cuenta); el plan espera.
     if (info.aborted) this.pause(d.id, `Interrumpiste el paso ${d.currentStep + 1}.`, null)

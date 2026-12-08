@@ -580,7 +580,7 @@ export class Orchestration {
     const projectId = rec.projectId
     // Se acabó el uso en medio de la revisión: no es una interrupción tuya. La revisión sigue abierta, la cola
     // retenida, y control-plane le pide que siga cuando se renueve (ver limit.ts).
-    if (info.limit) {
+    if (info.limit || info.loginLost) {
       this.clearTimer(projectId)
       this.clearFollowUp(projectId)
       this.broadcastProject(projectId)

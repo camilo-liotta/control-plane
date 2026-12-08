@@ -39,7 +39,7 @@ import { failed } from "@/lib/errors"
 import { timeAgo } from "@/lib/format"
 import { modelName } from "@/lib/models"
 import { reveal } from "@/lib/reveal"
-import { limitText, limitTitle } from "@/lib/limit"
+import { limitText, limitTitle, loginLostTitle } from "@/lib/limit"
 import { draftStateView, planStateView, planStepView, toneBg, toneSoft, type Tone } from "@/lib/status"
 import { undoable } from "@/lib/undo"
 import { useModels, useStore } from "@/lib/store"
@@ -73,8 +73,10 @@ export const planCut = (d: Draft, target: Pick<Session, "status"> | undefined) =
   d.planState === "paused" && currentOf(d)?.state === "running" && !!target && !BUSY.has(target.status)
 
 /** El estado del plan para la pastilla: ámbar solo si frena. */
-function planView(d: Draft, target?: Pick<Session, "status" | "limited">): { label: string; tone: Tone } {
+function planView(d: Draft, target?: Pick<Session, "status" | "limited" | "loginLost">): { label: string; tone: Tone } {
   if (!d.planState) return draftStateView[d.state]
+  // Sin login el plan espera, pero te necesita para reautenticar: ámbar.
+  if (d.planState === "running" && target?.loginLost) return { label: "Esperando el login", tone: "attention" }
   // Sin uso el plan espera (no es una falla ni una alarma): pending.
   if (d.planState === "running" && target?.limited) return { label: "Esperando el uso", tone: "pending" }
   if (planStuck(d) || planCut(d, target)) return { label: "Espera una decisión", tone: "attention" }
@@ -281,6 +283,11 @@ export function PlanCard({ draft, compact = false, bare = false, className }: { 
           </>
         )}
 
+        {draft.planState === "running" && target?.loginLost && (
+          <p className={cn("mt-3 rounded-lg px-3 py-2 text-xs", toneSoft.attention)} title={loginLostTitle(target.loginLost)}>
+            Claude Code perdió el login de la cuenta. {target.loginLost.willResume ? "El paso sigue solo cuando vuelva." : "Reautenticala para seguir."}
+          </p>
+        )}
         {waitingUse && target?.limited && (
           <p className={cn("mt-3 rounded-lg px-3 py-2 text-xs", toneSoft.pending)} title={limitTitle(target.limited)}>
             Esperando que se renueve el uso · {limitText(target.limited)}. El paso sigue solo.

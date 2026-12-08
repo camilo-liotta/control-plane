@@ -15,6 +15,7 @@ import type {
   ContextUsage,
   LimitKind,
   SessionLimit,
+  SessionLoginLost,
   UsageInfo,
   Draft,
   LoginNeed,
@@ -118,12 +119,20 @@ export interface SessionRecord {
   context: ContextUsage | null
   /** Si el uso se acabó y el turno se cortó (ver limit.ts): lo que hace falta para retomarla aunque el server se haya reiniciado. */
   limited?: StoredSessionLimit | null
+  /** Claude Code perdió el login de la cuenta mientras trabajaba (ver login-watch.ts). */
+  loginLost?: StoredLoginLost | null
   createdAt: number
   archivedAt: number | null
 }
 
 /** Lo que se guarda del límite de una sesión (willResume se calcula al mostrarlo). */
 export type StoredSessionLimit = Omit<SessionLimit, "willResume">
+
+/** Lo que se guarda de un login perdido de una sesión (willResume se calcula al mostrarlo). */
+export type StoredLoginLost = Omit<SessionLoginLost, "willResume"> & {
+  /** El archivo de credenciales de la cuenta cuando se perdió (ver Accounts.credentialsStamp): sin un cambio ahí, el login no volvió. */
+  credStamp: string | null
+}
 
 /** Un lapso sin uso de una cuenta, para el registro del AFK. */
 export interface LimitWaitRow {
@@ -491,6 +500,10 @@ const MIGRATIONS: string[] = [
   CREATE INDEX login_requests_project ON login_requests(project_id, status);
   ALTER TABLE drafts ADD COLUMN needs_login TEXT;
   `,
+  // Claude Code perdió el login de la cuenta mientras la sesión trabajaba (ver login-watch.ts): para retomarla aunque se reinicie el server.
+  `
+  ALTER TABLE sessions ADD COLUMN login_lost TEXT;
+  `,
 ]
 
 /** Un dispositivo emparejado (la fila de remote_devices; el hash es de la cookie, nunca la cookie). */
@@ -631,6 +644,7 @@ function toSession(r: Row): SessionRecord {
     tokens: parseTokens(r.tokens),
     context: parseContext(r.context),
     limited: parseLimited(r.limited),
+    loginLost: parseLoginLost(r.login_lost),
     createdAt: Number(r.created_at),
     archivedAt: num(r.archived_at),
   }
@@ -648,6 +662,17 @@ function parseLimited(raw: unknown): StoredSessionLimit | null {
       since: typeof l.since === "number" ? l.since : l.resetsAt,
       interrupted: l.interrupted === true,
     }
+  } catch {
+    return null
+  }
+}
+
+function parseLoginLost(raw: unknown): StoredLoginLost | null {
+  if (!raw) return null
+  try {
+    const l = JSON.parse(String(raw)) as Partial<StoredLoginLost>
+    if (typeof l.accountId !== "string" || typeof l.since !== "number") return null
+    return { accountId: l.accountId, since: l.since, interrupted: l.interrupted === true, message: typeof l.message === "string" ? l.message : "", credStamp: typeof l.credStamp === "string" ? l.credStamp : null }
   } catch {
     return null
   }
@@ -914,6 +939,7 @@ const SESSION_COLUMNS: Record<keyof SessionRecord, string> = {
   tokens: "tokens",
   context: "context",
   limited: "limited",
+  loginLost: "login_lost",
   createdAt: "created_at",
   archivedAt: "archived_at",
 }
@@ -1323,6 +1349,11 @@ export class Db {
   }
 
   /** Las sesiones (sin archivar) que quedaron marcadas por el límite. */
+  /** Las sesiones frenadas porque la cuenta perdió el login (una marca que no se puede leer no cuenta). */
+  listLoginLostSessions(): SessionRecord[] {
+    return (this.db.prepare("SELECT * FROM sessions WHERE login_lost IS NOT NULL AND archived_at IS NULL").all() as Row[]).map(toSession).filter((s) => s.loginLost)
+  }
+
   listLimitedSessions(): SessionRecord[] {
     // Una marca que no se puede leer (parseLimited devuelve null) no cuenta.
     return (this.db.prepare("SELECT * FROM sessions WHERE limited IS NOT NULL AND archived_at IS NULL").all() as Row[]).map(toSession).filter((s) => s.limited)

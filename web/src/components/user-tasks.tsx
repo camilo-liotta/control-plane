@@ -4,12 +4,12 @@ import { toast } from "sonner"
 import { Link } from "wouter"
 
 import { groupTag, orderTasks, tagGroups, type TagGroup } from "@shared/task-order"
-import type { CliJob, Project, UserTask } from "@shared/types"
+import type { Project, UserTask } from "@shared/types"
 
 import { FileRefScope, RefText } from "@/components/file-ref"
 import { TonePill } from "@/components/status"
 import { TerminalTargetProvider, type TerminalTarget } from "@/components/take-to-terminal"
-import { CredentialState, JobPanel, LoginButton, TerminalLoginButton, useCliView } from "@/components/tools/cli-login"
+import { LoginAction } from "@/components/tools/cli-login"
 import { Markdown } from "@/components/timeline/markdown"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -496,94 +496,11 @@ function PriorityInput({ task }: { task: UserTask }) {
 }
 
 /**
- * El login del CLI que pide la tarea, ahí mismo: el estado de la credencial y el mismo botón y
- * panel que Herramientas → CLIs. Si sale bien, el server cierra la tarea y le avisa a la sesión.
+ * El login que pide la tarea, ahí mismo (un CLI del catálogo o la cuenta de Claude Code): el estado, el botón y el panel de
+ * Herramientas. Si sale bien, el server cierra la tarea y le avisa a la sesión.
  */
 function TaskCliLogin({ task }: { task: UserTask }) {
-  const view = useCliView()
-  const tick = useStore((s) => s.clisTick)
-  const [starting, setStarting] = useState(false)
-  const [job, setJob] = useState<CliJob | null>(null)
-  const cli = view?.clis.find((c) => c.id === task.cli!.id)
-  const credential = cli?.credentials[task.cli!.credential] ?? cli?.credentials[0]
-  // Un login que ya estaba corriendo para este CLI (lo arrancaste acá o en Herramientas).
-  const running = view?.jobs.filter((j) => j.cliId === task.cli!.id && j.kind === "login").at(-1)
-  const shown = job ?? (running?.status === "running" ? running : null)
-
-  useEffect(() => {
-    if (!job) return
-    let live = true
-    void api.cliJob(job.id).then((j) => live && setJob(j), () => {})
-    return () => {
-      live = false
-    }
-  }, [tick, job?.id])
-
-  const login = async () => {
-    setStarting(true)
-    try {
-      setJob(await api.taskCliLogin(task.id))
-    } catch (err) {
-      toast.error(`No se pudo ${verb.toLowerCase()} ${task.cli!.id}`, { description: err instanceof Error ? err.message : String(err) })
-    } finally {
-      setStarting(false)
-    }
-  }
-
-  const name = task.cli!.id
-  if (!view) {
-    return (
-      <p className="flex items-center gap-2 text-sm text-muted-foreground">
-        <Spinner className="size-3.5" /> Revisando {name}…
-      </p>
-    )
-  }
-  if (!cli || !cli.installed) {
-    return (
-      <p className="rounded-xl bg-muted px-3 py-2 text-sm text-muted-foreground">
-        {cli ? (
-          <>
-            {cli.name} no está instalado. Instalalo en{" "}
-            <Link href="/tools?tab=clis" className="font-medium text-foreground underline-offset-2 hover:underline">
-              Herramientas → CLIs
-            </Link>
-            .
-          </>
-        ) : (
-          <>
-            El CLI <span className="font-mono">{name}</span> no está en el catálogo de Herramientas.
-          </>
-        )}
-      </p>
-    )
-  }
-  const state = credential?.state ?? "unknown"
-  const verb = state === "logged_out" || state === "unknown" ? "Loguear" : "Reautenticar"
-  return (
-    <div className="rounded-xl bg-muted px-3 py-2" data-task-cli={name}>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-        <span className="font-medium">{cli.name}</span>
-        {credential?.label && <span className="text-muted-foreground">{credential.label}</span>}
-        {credential && <CredentialState credential={credential} />}
-        <span className="text-xs text-muted-foreground">
-          {state === "ok" && credential?.account ? `logueado como ${credential.account}` : state === "ok" ? "logueado" : state === "expired" ? "sesión vencida" : state === "logged_out" ? "sin sesión" : ""}
-        </span>
-        {credential?.terminalLogin ? (
-          <TerminalLoginButton command={credential.terminalLogin} className="ml-auto" />
-        ) : (
-          <LoginButton
-            state={state}
-            disabled={starting || shown?.status === "running"}
-            starting={starting}
-            className="ml-auto"
-            label={`${verb} ${name}`}
-            onClick={() => void login()}
-          />
-        )}
-      </div>
-      {shown && <JobPanel key={shown.id} job={shown} />}
-    </div>
-  )
+  return <LoginAction need={{ cli: task.cli!.id, credential: task.cli!.credential }} projectId={task.projectId} start={() => api.taskCliLogin(task.id)} />
 }
 
 function ClosedRow({ task }: { task: UserTask }) {

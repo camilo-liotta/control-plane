@@ -333,6 +333,8 @@ export const api = {
   /** El secreto de una credencial: solo al mostrarlo o copiarlo (no se guarda en el store). */
   credentialSecret: (id: string) => request<{ secret: string | null }>("GET", `/api/credentials/${id}/secret`),
   clis: (refresh = false) => request<CliView>("GET", `/api/clis${refresh ? "?refresh=1" : ""}`),
+  /** Reautenticar (o iniciar sesión en) una cuenta de Claude Code: un job de login, igual que el de un CLI (cliAnswer pega el código). */
+  accountLogin: (id: string) => request<CliJob>("POST", `/api/accounts/${id}/login`),
   cliLogin: (id: string, credential = 0) => request<CliJob>("POST", `/api/clis/${id}/login`, { credential }),
   cliInstall: (id: string) => request<CliJob>("POST", `/api/clis/${id}/install`),
   cliJob: (id: string) => request<CliJob>("GET", `/api/clis/jobs/${id}`),
