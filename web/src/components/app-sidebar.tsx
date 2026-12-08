@@ -8,6 +8,7 @@ import type { Project, Session } from "@shared/types"
 
 import { comeBackFromAfk } from "@/components/afk-dialog"
 import { AccountSwitcher } from "@/components/accounts"
+import { EnvFilesSection } from "@/components/env-files-section"
 import { GithubMark } from "@/components/github-mark"
 import { SettingsMenu } from "@/components/settings-menu"
 import { SoundsMenu } from "@/components/sounds-menu"
@@ -537,6 +538,7 @@ export function AppSidebar() {
             )}
           </SidebarMenu>
         </SidebarGroup>
+        {manage && <EnvFilesSection />}
       </SidebarContent>
       <SidebarFooter className="gap-3">
         <UsageMeter />

@@ -4,6 +4,7 @@ import { Redirect, Route, Switch, useLocation } from "wouter"
 import { X } from "lucide-react"
 
 import { AccountsDialog } from "@/components/accounts"
+import { EnvEditorHost } from "@/components/env-editor"
 import { AppSidebar, useInboxCount } from "@/components/app-sidebar"
 import { Lightbox } from "@/components/attachments"
 import { ClaudeSettingsDialog } from "@/components/claude-settings-dialog"
@@ -322,6 +323,7 @@ export default function App() {
   return (
     <SidebarProvider className="h-svh overflow-hidden" style={{ "--sidebar-width": SIDEBAR_WIDTH } as React.CSSProperties}>
       <AppSidebar />
+      <EnvEditorHost />
       <LeaveOtherAccount />
       <LeaveDeletedProject />
       <RememberRoute />

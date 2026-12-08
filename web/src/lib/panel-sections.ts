@@ -22,6 +22,8 @@ export type PanelSection =
   | "project-environments"
   /** Las apps levantables del proyecto, en su vista. */
   | "project-apps"
+  /** Los `.env` del proyecto actual, en la barra lateral. */
+  | "sidebar-env-files"
 
 const KEY = "session-panel-open"
 
