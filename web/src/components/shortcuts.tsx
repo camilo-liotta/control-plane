@@ -86,7 +86,7 @@ export function GlobalShortcuts() {
           }
           const floating = useFloatingTasks.getState()
           if (isFloatingOpen(floating, projectId)) floating.close(projectId)
-          else if (openTaskCount(projectId) === 0) toast.message("No hay tareas abiertas en este proyecto", { id: "floating-tasks" })
+          else if (openTaskCount(projectId) === 0) toast.message("No hay nada pendiente de tu lado en este proyecto", { id: "floating-tasks" })
           else floating.open(projectId)
           return
         }
