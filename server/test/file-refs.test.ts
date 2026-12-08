@@ -5,7 +5,7 @@ import os from "node:os"
 import path from "node:path"
 import { after, before, describe, it } from "node:test"
 
-import { Editor, editorCommand, folderCommand } from "../src/editor.ts"
+import { Editor, editorCommand, folderCommand, projectFolder } from "../src/editor.ts"
 import { PathResolver, resolveRef } from "../src/file-refs.ts"
 import { codeRef, parseRef, textRefs } from "../src/shared/file-refs.ts"
 
@@ -160,6 +160,23 @@ describe("resolución de rutas", () => {
     const inWt = await r.resolve(["package.json"], { projectRoot: project, sessionCwd: wt })
     assert.equal(inWt[0]!.root, wt)
     await assert.rejects(r.one("../afuera/secreto.txt", { projectRoot: project }), /no está en el proyecto/)
+  })
+})
+
+describe("carpeta a abrir de un proyecto", () => {
+  it("acepta la raíz y las carpetas extra (worktrees de sesiones); rechaza el resto", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cp-pf-"))
+    const wt = fs.mkdtempSync(path.join(os.tmpdir(), "cp-pf-wt-"))
+    const other = fs.mkdtempSync(path.join(os.tmpdir(), "cp-pf-x-"))
+    try {
+      assert.equal(await projectFolder(root), root)
+      assert.equal(await projectFolder(root, root), root)
+      assert.equal(await projectFolder(root, wt, [wt]), wt)
+      await assert.rejects(projectFolder(root, wt), /no es del proyecto/)
+      await assert.rejects(projectFolder(root, other, [wt]), /no es del proyecto/)
+    } finally {
+      for (const d of [root, wt, other]) fs.rmSync(d, { recursive: true, force: true })
+    }
   })
 })
 

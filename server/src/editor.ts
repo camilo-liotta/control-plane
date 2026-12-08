@@ -50,7 +50,7 @@ export function resolveInside(dir: string, rel: string): string {
  * La carpeta a abrir de un proyecto: la suya, o (con `target`) uno de sus repos o worktrees conocidos,
  * comparando por realpath. Cualquier otra ruta se rechaza.
  */
-export async function projectFolder(root: string, target?: string): Promise<string> {
+export async function projectFolder(root: string, target?: string, extra: string[] = []): Promise<string> {
   const real = (p: string) => {
     try {
       return fs.realpathSync(p)
@@ -64,7 +64,8 @@ export async function projectFolder(root: string, target?: string): Promise<stri
   if (typeof target !== "string" || target.includes("\0")) throw new Error("Ruta inválida")
   const want = real(target)
   if (want === rootReal) return root
-  const known = (await readRepos(root)).map((r) => r.path)
+  // `extra`: carpetas de sesiones del proyecto (un worktree puede quedar afuera del tope de worktrees de readRepos).
+  const known = [...(await readRepos(root)).map((r) => r.path), ...extra]
   const match = known.find((k) => want !== null && real(k) === want)
   if (!match) throw new Error("Esa carpeta no es del proyecto")
   return match

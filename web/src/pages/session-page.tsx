@@ -1,4 +1,4 @@
-import { ArrowDown, Archive, Blocks, Compass, EllipsisVertical, Layers, PanelRight, Pencil, Play, RotateCcw, RotateCw, Square, SquareTerminal, TimerOff } from "lucide-react"
+import { ArrowDown, Archive, Blocks, Compass, EllipsisVertical, Layers, PanelRight, Pencil, Play, RotateCcw, RotateCw, Square, SquareArrowOutUpRight, SquareTerminal, TimerOff } from "lucide-react"
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 import { Link, useLocation } from "wouter"
@@ -41,6 +41,7 @@ import { archiveSession, openCompaction, openSessionTools, renameSession, retryS
 import { useStore } from "@/lib/store"
 import { useTerminal } from "@/lib/terminal"
 import { useCan } from "@/lib/access"
+import { useOpenInEditor } from "@/lib/editor"
 import { useUi } from "@/lib/ui"
 import { useAction } from "@/lib/use-action"
 import { sessionStatus } from "@/lib/status"
@@ -74,6 +75,7 @@ export function SessionPage({ projectId, sessionId }: { projectId: string; sessi
   const manage = useCan("manage")
   const control = useCan("control")
   const respond = useCan("respond")
+  const editor = useOpenInEditor(projectId)
 
   // Ctrl+` abre y esconde la terminal (como en los editores). En la captura y sin seguir: si no, la
   // terminal lo recibe primero y le manda un NUL a la shell.
@@ -218,6 +220,9 @@ export function SessionPage({ projectId, sessionId }: { projectId: string; sessi
     .filter(Boolean)
     .join(" · ")
   const terminalTarget = { sessionId: session.id, projectId: project.id }
+  // Una sesión con worktree abre ese worktree; si no, la carpeta del proyecto.
+  const editorPath = session.worktree ? session.cwd : undefined
+  const editorWhat = session.worktree ? "el worktree" : "el proyecto"
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -299,6 +304,19 @@ export function SessionPage({ projectId, sessionId }: { projectId: string; sessi
               </TooltipContent>
             </Tooltip>
             )}
+            {editor.can && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button size="icon-sm" variant="ghost" className="hidden sm:inline-flex" onClick={() => void editor.open(editorPath)} aria-label={`${editor.label} (${editorWhat})`}>
+                    <SquareArrowOutUpRight />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {editor.label}
+                  <span className="text-muted-foreground"> · {editorWhat}</span>
+                </TooltipContent>
+              </Tooltip>
+            )}
             <Button size="icon-sm" variant="ghost" className="lg:hidden" onClick={() => setPanelOpen(true)} aria-label="Ver el panel de la sesión" title="Panel de la sesión">
               <PanelRight />
             </Button>
@@ -321,6 +339,10 @@ export function SessionPage({ projectId, sessionId }: { projectId: string; sessi
                   <DropdownMenuItem onClick={() => toggleTerminal(session.id)}>
                     <SquareTerminal />
                     {terminalOpen ? "Esconder la terminal" : "Abrir la terminal"}
+                  </DropdownMenuItem>
+                  <DropdownMenuItem onClick={() => void editor.open(editorPath)}>
+                    <SquareArrowOutUpRight />
+                    {editor.label} ({editorWhat})
                   </DropdownMenuItem>
                   <DropdownMenuSeparator />
                 </div>

@@ -19,6 +19,7 @@ import {
   Square,
   SquareTerminal,
   Sun,
+  SquareArrowOutUpRight,
   UserRound,
   Undo2,
   UserRoundX,
@@ -61,6 +62,7 @@ import {
 } from "@/lib/session-actions"
 import { projectSessions, useAccounts, useCurrentAccount, useProjects, useStore } from "@/lib/store"
 import { useCan } from "@/lib/access"
+import { useOpenInEditor } from "@/lib/editor"
 import { useUi } from "@/lib/ui"
 import { keysFor, SHORTCUTS, type ShortcutId } from "@shared/shortcuts"
 
@@ -106,6 +108,7 @@ export function CommandPalette() {
   const { projectId, sessionId } = routeIds(location)
   const project = projectId ? projects.find((p) => p.id === projectId) : undefined
   const session = sessionId ? sessions[sessionId] : undefined
+  const editor = useOpenInEditor(projectId ?? "")
   const projectIds = useMemo(() => new Set(projects.map((p) => p.id)), [projects])
   const projectName = (id: string) => projects.find((p) => p.id === id)?.name ?? ""
 
@@ -204,6 +207,12 @@ export function CommandPalette() {
                   Reanudar la sesión
                 </CommandItem>
               ))}
+            {editor.can && session.worktree && (
+              <CommandItem value={`abrir el worktree de ${session.name} en ${editor.name} editor`} onSelect={run(() => void editor.open(session.cwd))}>
+                <SquareArrowOutUpRight />
+                Abrir el worktree de {sessionLabel(session)} en {editor.name}
+              </CommandItem>
+            )}
             <CommandItem value="ir a lo último del chat" onSelect={run(jumpToEnd)}>
               <ArrowDownToLine />
               Ir a lo último del chat
@@ -249,6 +258,12 @@ export function CommandPalette() {
               <CommandItem value={`nueva sesión en ${project.name}`} onSelect={run(() => setUi({ newSessionFor: project.id }))}>
                 <Plus />
                 Nueva sesión en {project.name}
+              </CommandItem>
+            )}
+            {editor.can && (
+              <CommandItem value={`abrir ${project.name} en ${editor.name} editor`} onSelect={run(() => void editor.open())}>
+                <SquareArrowOutUpRight />
+                Abrir {project.name} en {editor.name}
               </CommandItem>
             )}
             {location !== `/p/${project.id}` && (
