@@ -344,7 +344,7 @@ function buildServer(self: SessionRecord, deps: McpDeps, record?: Record<string,
       }),
       z.object({
         kind: z.literal("command"),
-        command: z.string().min(1).max(2000).describe("El comando que guarda el valor (ej. `gh secret set STRIPE_KEY`, `vercel env add STRIPE_KEY production`). Se corre con /bin/sh -c, sin terminal. NUNCA le pongas el valor adentro: lo recibe por stdin o en $CP_SECRET."),
+        command: z.string().min(1).max(2000).describe("El comando que guarda el valor (ej. `gh secret set STRIPE_KEY`, `vercel env add STRIPE_KEY production`). Se corre con /bin/sh -c, sin terminal. NUNCA le pongas el valor adentro: lo recibe por stdin o en $CP_SECRET. Preferí stdin; si usás $CP_SECRET, que no vaya como argumento de otro programa (`--token \"$CP_SECRET\"`): cualquiera en la máquina lo ve en la lista de procesos. Usalo en una redirección o con `<<<`."),
         input: z.enum(["stdin", "env"]).optional().describe('"stdin" (por defecto): el valor entra por la entrada estándar, sin salto de línea final. "env": está en la variable $CP_SECRET.'),
         cwd: z.enum(["project", "session"]).optional().describe('Dónde correrlo: "project" (por defecto) o "session" (tu carpeta).'),
       }),

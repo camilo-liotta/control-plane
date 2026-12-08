@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process"
 import fs from "node:fs"
+import vm from "node:vm"
 
 import { childEnv } from "./claude/env.ts"
 import { scrubSecrets } from "./clis.ts"
 import type { Db, SessionRecord } from "./db.ts"
-import { checkEnvTarget, EnvFileError, upsertEnvValue } from "./env-files.ts"
+import { checkEnvTarget, EnvFileError, isTemplateName, isTracked, parseEnvPath, upsertEnvValue } from "./env-files.ts"
 import type { Hub } from "./hub.ts"
 import type { SessionManager } from "./sessions.ts"
 import type { SecretField, SecretRequest, SecretTarget, SecretTargetResult } from "./shared/types.ts"
@@ -36,6 +37,17 @@ const DAY = 24 * 60 * 60 * 1000
 const KEY = /^[A-Za-z_][A-Za-z0-9_]*$/
 
 const MASK = "***"
+/** Cuánto se deja correr la regex de un campo contra el valor: una mal hecha no cuelga el server. */
+const PATTERN_MS = 200
+
+/** ¿El valor cumple el pattern? Corre con un tope de tiempo; si se pasa, no cumple. */
+function matches(pattern: string, value: string): boolean {
+  try {
+    return vm.runInNewContext("re.test(v)", { re: new RegExp(pattern), v: value }, { timeout: PATTERN_MS }) === true
+  } catch {
+    return false
+  }
+}
 
 const text = (v: unknown, max: number): string | null => (typeof v === "string" && v.trim() ? oneLine(v, max) : null)
 
@@ -93,6 +105,14 @@ export class SecretRequests {
     return p.repoPath
   }
 
+  /** Un `.env` donde guardar un secreto: válido, y que no sea una plantilla ni un archivo en git (se commitearía). */
+  private async checkDestination(root: string, rel: string): Promise<void> {
+    await checkEnvTarget(root, rel)
+    const segs = parseEnvPath(rel)
+    if (isTemplateName(segs[segs.length - 1]!)) throw new EnvFileError(400, "es una plantilla (suele ir en git): no es para secretos")
+    if (await isTracked(root, rel)) throw new EnvFileError(400, "está en git: lo que se guarde se commitea")
+  }
+
   private async validateTarget(t: unknown, from: SessionRecord, where: string): Promise<SecretTarget> {
     if (!t || typeof t !== "object") throw new Error(`${where}: destino inválido`)
     const o = t as Record<string, unknown>
@@ -102,7 +122,7 @@ export class SecretRequests {
       if (key !== null && !KEY.test(key)) throw new Error(`${where}: la clave "${key}" no es válida (letras, números y _, sin empezar con número)`)
       const rel = typeof o.path === "string" ? o.path : ""
       try {
-        await checkEnvTarget(this.root(from.projectId, from, base), rel)
+        await this.checkDestination(this.root(from.projectId, from, base), rel)
       } catch (err) {
         throw new Error(`${where}: el .env "${oneLine(rel, 120)}" no sirve (${err instanceof EnvFileError ? err.message : "no se pudo comprobar"})`)
       }
@@ -190,7 +210,7 @@ export class SecretRequests {
     const bad: string[] = []
     const use = new Map<string, string>()
     for (const { f } of pending) {
-      const v = given[f.key]
+      const v = Object.hasOwn(given, f.key) ? given[f.key] : undefined
       if (v === undefined || v === null || v === "") {
         if (!f.optional) bad.push(`${f.key}: falta el valor`)
         continue
@@ -198,7 +218,7 @@ export class SecretRequests {
       if (typeof v !== "string") bad.push(`${f.key}: el valor tiene que ser texto`)
       else if (v.includes("\0")) bad.push(`${f.key}: el valor tiene un carácter inválido`)
       else if (v.length > MAX_VALUE) bad.push(`${f.key}: el valor es demasiado largo`)
-      else if (f.pattern && !new RegExp(f.pattern).test(v)) bad.push(`${f.key}: el valor no tiene el formato esperado${f.hint ? ` (${oneLine(f.hint, 120)})` : ""}`)
+      else if (f.pattern && !matches(f.pattern, v)) bad.push(`${f.key}: el valor no tiene el formato esperado${f.hint ? ` (${oneLine(f.hint, 120)})` : ""}`)
       else use.set(f.key, v)
     }
     if (bad.length) throw new Error(bad.join("; "))
@@ -241,7 +261,9 @@ export class SecretRequests {
   /** Lleva un valor a un destino. Devuelve si salió bien y, de un comando, lo que imprimió (sin tapar todavía). */
   private async deliver(req: SecretRequest, session: SessionRecord | null, f: SecretField, t: SecretTarget, value: string): Promise<{ ok: boolean; output: string | null }> {
     if (t.kind === "env") {
-      await upsertEnvValue(this.root(req.projectId, session, t.base), t.path, t.key ?? f.key, value)
+      const root = this.root(req.projectId, session, t.base)
+      await this.checkDestination(root, t.path)
+      await upsertEnvValue(root, t.path, t.key ?? f.key, value)
       return { ok: true, output: null }
     }
     const cwd = this.root(req.projectId, session, t.cwd)
@@ -257,7 +279,7 @@ export class SecretRequests {
       const f = r.fields.find((x) => x.key === a.field)!
       const t = f.targets[a.target]!
       const where = t.kind === "env" ? `${t.base === "session" ? "tu carpeta" : "el proyecto"}: ${t.path}${t.key && t.key !== f.key ? ` (como ${t.key})` : ""}` : `comando «${oneLine(t.command, 80)}»`
-      return `- ${a.field} → ${where}: ${a.ok ? "listo" : "FALLÓ"}${a.output ? ` — ${oneLine(a.output, 400)}` : ""}`
+      return `- ${a.field} → ${where}: ${a.ok ? "listo" : "FALLÓ"}${!a.ok && a.output ? ` — ${oneLine(a.output, 400)}` : ""}`
     })
     const head = done ? `El usuario cargó el pedido ${r.id} «${r.title}»` : `El usuario intentó cargar el pedido ${r.id} «${r.title}» y algo falló`
     const tail = [
@@ -310,16 +332,18 @@ export function runCommand(command: string, input: "stdin" | "env", cwd: string,
     } catch {
       return resolve({ ok: false, output: "No se pudo lanzar el comando" })
     }
-    let out = ""
+    const chunks: Buffer[] = []
+    let size = 0
     let truncated = false
     let settled = false
     let timedOut = false
+    // Se juntan los bytes y se decodifican al final: un carácter UTF-8 partido entre dos pedazos no esconde el valor.
     const take = (b: Buffer) => {
-      if (out.length >= OUTPUT_CAP) return void (truncated = true)
-      const room = OUTPUT_CAP - out.length
-      const s = b.toString("utf8")
-      out += s.slice(0, room)
-      if (s.length > room) truncated = true
+      if (size >= OUTPUT_CAP) return void (truncated = true)
+      const room = OUTPUT_CAP - size
+      chunks.push(b.length > room ? b.subarray(0, room) : b)
+      size += Math.min(b.length, room)
+      if (b.length > room) truncated = true
     }
     child.stdout?.on("data", take)
     child.stderr?.on("data", take)
@@ -328,7 +352,8 @@ export function runCommand(command: string, input: "stdin" | "env", cwd: string,
       settled = true
       clearTimeout(timer)
       // Si se cortó la salida, puede haber quedado un pedazo del valor al final: se descarta ese tramo.
-      const body = truncated ? out.slice(0, Math.max(0, out.length - value.length)) + "…" : out
+      const all = Buffer.concat(chunks)
+      const body = truncated ? all.subarray(0, Math.max(0, all.length - Buffer.byteLength(value))).toString("utf8") + "…" : all.toString("utf8")
       resolve({ ok, output: [body.trim(), extra].filter(Boolean).join("\n") })
     }
     const timer = setTimeout(() => {
@@ -359,6 +384,12 @@ function variants(value: string): string[] {
   const out = new Set<string>([value])
   const json = JSON.stringify(value).slice(1, -1)
   out.add(json)
+  const trimmed = value.trim()
+  if (trimmed.length >= 3) out.add(trimmed)
+  // Algunos CLIs devuelven el valor codificado (en base64 o como parte de una URL).
+  out.add(Buffer.from(value).toString("base64"))
+  out.add(Buffer.from(value).toString("base64url"))
+  out.add(encodeURIComponent(value))
   if (/[\r\n]/.test(value)) for (const line of value.split(/\r?\n/)) if (line.trim().length >= 6) out.add(line.trim())
   return [...out].filter(Boolean)
 }

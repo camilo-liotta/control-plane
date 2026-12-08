@@ -238,6 +238,24 @@ describe("pedidos de secretos", { skip: isWin && "los comandos van por /bin/sh" 
       assert.ok(!JSON.stringify(sent).includes(SECRET2) && !JSON.stringify(sent).includes(SECRET))
     })
 
+    it("tapa el valor aunque un carácter UTF-8 llegue partido en dos pedazos, o en base64 o URL", async () => {
+      const value = "contraseñaSecreta123"
+      const split = `printf 'x contrase\\303'; sleep 0.15; printf '\\261aSecreta123 fin\\n'; printf '%s %s ' "$(printf %s "$CP_SECRET" | base64)" "$(node -e 'process.stdout.write(encodeURIComponent(process.env.CP_SECRET))')"`
+      const req = await make([field("T", [cmd(split, { input: "env" })])])
+      const out = (await sr.submit(req.id, { T: value })).results![0]!.output!
+      assert.ok(!out.includes("Secreta123"), out)
+      assert.ok(!out.includes(Buffer.from(value).toString("base64")) && !out.includes(encodeURIComponent(value)), out)
+      assert.match(out, /x \*\*\* fin/)
+    })
+
+    it("al aviso de la sesión solo pasa la salida de lo que falló", async () => {
+      const req = await make([field("T", [cmd("cat >/dev/null; echo anduvo-$((40+2))"), cmd("cat >/dev/null; echo salida-del-que-falló; exit 1")])])
+      const done = await sr.submit(req.id, { T: SECRET })
+      assert.match(done.results!.find((x) => x.ok)!.output!, /anduvo-42/, "la tarjeta sí la tiene")
+      assert.ok(!sent.at(-1)!.text.includes("anduvo-42"))
+      assert.match(sent.at(-1)!.text, /salida-del-que-falló/)
+    })
+
     it("un comando que falla deja 'failed' con su salida (recortada y sin valor) y el código", async () => {
       const req = await make([field("TOKEN", [cmd(`echo "error con $CP_SECRET" >&2; yes x | head -c 5000; exit 3`, { input: "env" })])])
       const done = await sr.submit(req.id, { TOKEN: SECRET })
@@ -345,12 +363,76 @@ describe("pedidos de secretos", { skip: isWin && "los comandos van por /bin/sh" 
       assert.equal(read("cuenta.txt"), "x\n")
     })
 
+    it("dos pedidos al mismo .env que ya existe, a la vez y muchas veces, no se pisan ni con el editor", async () => {
+      const { writeEnvFile, readEnvFile } = await import("../src/env-files.ts")
+      for (let i = 0; i < 40; i++) {
+        fs.writeFileSync(p(".env"), "X=0\n")
+        const a = await make([field("UNO", [env(".env")])])
+        const b = await make([field("DOS", [env(".env")])])
+        const cur = await readEnvFile(project, ".env")
+        const results = await Promise.allSettled([sr.submit(a.id, { UNO: "1" }), sr.submit(b.id, { DOS: "2" }), writeEnvFile(project, ".env", "X=0\nEDITOR=3\n", cur.hash)])
+        const text = read(".env")
+        assert.ok(text.includes("UNO=1") && text.includes("DOS=2"), `ronda ${i}: ${JSON.stringify(text)}`)
+        // El editor, si llegó con un hash viejo, recibió el 409 en vez de pisar a nadie.
+        if (!text.includes("EDITOR=3")) assert.equal(results[2]!.status, "rejected")
+      }
+    })
+
     it("dos pedidos distintos al mismo .env a la vez no se pisan", async () => {
       const a = await make([field("UNO", [env(".env")])])
       const b = await make([field("DOS", [env(".env")])])
       await Promise.all([sr.submit(a.id, { UNO: "1" }), sr.submit(b.id, { DOS: "2" })])
       const text = read(".env")
       assert.ok(text.includes("UNO=1") && text.includes("DOS=2"), text)
+    })
+
+    it("una regex que se pasa de lista no cuelga el server: el valor no cumple y listo", async () => {
+      const req = await make([field("A", [env(".env")], { pattern: "^(\\w|\\d)+$" })])
+      const t0 = Date.now()
+      await assert.rejects(() => sr.submit(req.id, { A: "1".repeat(60) + "!" }), /no tiene el formato esperado/)
+      assert.ok(Date.now() - t0 < 2000, `tardó ${Date.now() - t0} ms`)
+      assert.equal((await sr.submit(req.id, { A: "abc123" })).status, "done")
+    })
+
+    it("valores con barras invertidas y comillas se guardan y se leen igual, sin agregar variables", async () => {
+      const { parseEnv, envVars } = await import("../src/shared/env-file.ts")
+      fs.writeFileSync(p(".env"), 'MULTI="a\nb"\n')
+      const values = ["abc\\", "C:\\dir\\", "x'\\\"y", "p'\\\"\nEVIL=pwned\nq", '"entre comillas"', "$HOME ${X} `ls`"]
+      for (const [i, v] of values.entries()) {
+        const req = await make([field(`K${i}`, [env(".env")])])
+        await sr.submit(req.id, { [`K${i}`]: v })
+      }
+      const vars = envVars(parseEnv(read(".env")))
+      assert.deepEqual(vars.map((x) => x.key), ["MULTI", ...values.map((_, i) => `K${i}`)])
+      values.forEach((v, i) => assert.equal(vars[i + 1]!.value, v, JSON.stringify(v)))
+    })
+
+    it("un campo opcional llamado como una propiedad de Object (constructor) se puede dejar vacío", async () => {
+      const req = await make([field("constructor", [env(".env")], { optional: true }), field("B", [env(".env")])])
+      assert.equal((await sr.submit(req.id, { B: "x" })).status, "done")
+    })
+
+    it("no guarda un secreto en una plantilla ni en un archivo que está en git", async () => {
+      await assert.rejects(() => make([field("A", [env(".env.example")])]), /plantilla/)
+      await assert.rejects(() => make([field("A", [env(".env.sample")])]), /plantilla/)
+      const { execFileSync } = await import("node:child_process")
+      try {
+        execFileSync("git", ["-C", project, "init", "-q"], { stdio: "pipe" })
+        fs.writeFileSync(p(".env.development"), "A=1\n")
+        execFileSync("git", ["-C", project, "add", ".env.development"], { stdio: "pipe" })
+      } catch {
+        return
+      }
+      await assert.rejects(() => make([field("A", [env(".env.development")])]), /está en git/)
+      await make([field("A", [env(".env.local")])])
+      // Si pasa a estar en git entre el pedido y la carga, tampoco se escribe.
+      const req = await make([field("A", [env(".env.local")])])
+      fs.writeFileSync(p(".env.local"), "A=1\n")
+      execFileSync("git", ["-C", project, "add", ".env.local"], { stdio: "pipe" })
+      const done = await sr.submit(req.id, { A: SECRET })
+      assert.equal(done.status, "failed")
+      assert.equal(read(".env.local"), "A=1\n")
+      fs.rmSync(p(".git"), { recursive: true, force: true })
     })
 
     it("un pedido que se cortó 'en curso' con el server queda para reintentar", async () => {

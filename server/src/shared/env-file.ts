@@ -46,11 +46,11 @@ export const isValidEnvKey = (key: string) => KEY.test(key)
 
 /** Resuelve los escapes de las comillas dobles que entienden los lectores de `.env` más comunes. */
 function unescapeDouble(s: string): string {
-  return s.replace(/\\(["nrt])/g, (_m, c: string) => (c === "n" ? "\n" : c === "r" ? "\r" : c === "t" ? "\t" : c))
+  return s.replace(/\\(["nrt\\])/g, (_m, c: string) => (c === "n" ? "\n" : c === "r" ? "\r" : c === "t" ? "\t" : c))
 }
 
 function escapeDouble(s: string, multiline: boolean): string {
-  let out = s.replace(/"/g, '\\"').replace(/\t/g, "\\t")
+  let out = s.replace(/\\/g, "\\\\").replace(/"/g, '\\"').replace(/\t/g, "\\t")
   out = multiline ? out : out.replace(/\r/g, "\\r").replace(/\n/g, "\\n")
   return out
 }
@@ -121,8 +121,8 @@ function encodeValue(v: EnvVar): string {
   const value = v.value
   if (v.quote === "'" && !value.includes("'")) return `'${value}'`
   if (v.quote === "" && SAFE_BARE.test(value)) return value
-  // Una barra seguida de n/r/t/" se leería como escape: con comillas simples se conserva literal.
-  if (!value.includes("'") && /\\[nrt"]/.test(value) && !/[\r\n]/.test(value)) return `'${value}'`
+  // Una barra se leería como el comienzo de un escape (o se comería la comilla de cierre): con comillas simples se conserva literal.
+  if (!value.includes("'") && value.includes("\\") && !/[\r\n]/.test(value)) return `'${value}'`
   return `"${escapeDouble(value, v.multiline)}"`
 }
 
