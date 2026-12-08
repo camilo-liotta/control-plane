@@ -521,6 +521,8 @@ describe("límite de uso: reconocerlo, retener lo que se manda y retomar al reno
       revises: null,
       hold: false,
       sentBy: null,
+      needsLogin: [],
+      blockedBy: [],
     }
     db.insertDraft(d)
     await orch.sendDraft("d_afk", {}, true)

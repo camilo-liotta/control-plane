@@ -1,6 +1,7 @@
 import type { Clis, CliSpec } from "./clis.ts"
 import type { Db, SessionRecord } from "./db.ts"
 import type { Hub } from "./hub.ts"
+import type { LoginHook } from "./logins.ts"
 import type { SessionManager } from "./sessions.ts"
 import { compareTasks, normalizeTags } from "./shared/task-order.ts"
 import type { CliJob, UserTask, UserTaskCli, UserTaskStatus } from "./shared/types.ts"
@@ -29,6 +30,8 @@ export interface TaskInput {
 
 /** La nota con la que se cierra sola una tarea de login que salió bien. */
 export const CLI_DONE_NOTE = "Reautenticado desde la tarea"
+/** La nota con la que se cierra sola una tarea de login cuando el login se hizo por otro lado (Herramientas, la terminal…) y el sondeo lo vio. */
+export const CLI_SEEN_NOTE = "Ya quedó logueado"
 /** Cómo empieza la nota de una tarea de login que falló (sigue abierta, con el motivo). */
 export const CLI_FAILED_NOTE = "No se pudo reautenticar:"
 
@@ -109,6 +112,12 @@ const lastLine = (out: string) => oneLine(out.trim().split("\n").filter((l) => l
 export class UserTasks {
   private deps: { db: Db; hub: Hub; sessions: SessionManager; clis?: Clis }
   private timer: NodeJS.Timeout
+  /** El sondeo de logins (lo pone Logins): se despierta cuando hay una tarea con `cli`. */
+  private logins: LoginHook | null = null
+
+  setLogins(l: LoginHook) {
+    this.logins = l
+  }
 
   constructor(deps: { db: Db; hub: Hub; sessions: SessionManager; clis?: Clis }) {
     this.deps = deps
@@ -134,12 +143,14 @@ export class UserTasks {
   private broadcast(id: string) {
     const task = this.get(id)
     if (task) this.deps.hub.broadcast({ type: "task", task })
+    if (task?.cli && task.status === "open") this.logins?.poke()
     return task!
   }
 
-  /** El CLI que pide una sesión: tiene que estar en el catálogo y tener esa credencial. */
+  /** El CLI que pide una sesión: "claude" (la cuenta del proyecto) o uno del catálogo con esa credencial. */
   private cliOf(input: TaskInput["cli"]): UserTaskCli | null {
     if (!input) return null
+    if (input.id === "claude") return { id: "claude", credential: 0 }
     const credential = Math.max(0, Math.round(Number(input.credential ?? 0)) || 0)
     const spec = this.deps.clis?.specs().find((c) => c.id === input.id)
     if (this.deps.clis && !spec) throw new Error(`"${input.id}" no está en el catálogo de CLIs: mirá los ids con list_clis`)
@@ -285,6 +296,14 @@ export class UserTasks {
     }
   }
 
+  /** El login de la tarea quedó hecho sin pasar por su botón (Herramientas, la terminal): la cierra y le avisa a quien la pidió. */
+  closeLogin(id: string) {
+    const t = this.deps.db.getTask(id)
+    if (!t || t.status !== "open") return
+    this.update(id, { status: "done", note: CLI_SEEN_NOTE }, "user", { notify: true })
+    this.deps.hub.broadcast({ type: "toast", level: "success", event: "task", title: "Tarea hecha", body: `${t.title}: ${CLI_SEEN_NOTE.toLowerCase()}.`, projectId: t.projectId })
+  }
+
   /**
    * El login del CLI de la tarea, desde la tarea: corre el del catálogo (el mismo que Herramientas →
    * CLIs). Si sale bien y el CLI queda logueado, la tarea se cierra sola y se le avisa a quien la
@@ -297,6 +316,7 @@ export class UserTasks {
     if (!task) throw new Error(`No existe la tarea ${id}`)
     if (task.status !== "open") throw new Error("La tarea ya está cerrada")
     if (!task.cli) throw new Error("Esta tarea no es de loguear un CLI")
+    if (task.cli.id === "claude") throw new Error("El login de Claude Code se hace con la cuenta del proyecto (POST /api/accounts/:id/login)")
     const cli = task.cli
     const job = clis.login(cli.id, cli.credential)
     void clis.whenDone(job.id).then(async (end) => {

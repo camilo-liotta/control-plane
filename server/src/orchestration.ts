@@ -9,7 +9,8 @@ import { formatDraftLine, withSubagents } from "./prompts.ts"
 import { LimitedError } from "./limit.ts"
 import type { SendOptions, SessionManager, TurnEndInfo } from "./sessions.ts"
 import { checkModelChoice, choiceLabel, findModel, sessionChoice } from "./shared/models.ts"
-import type { BatchProjectMessage, Draft, Project, ProjectMessage, Report, ReportStatus, ReviewState, SessionStatus, SubagentSpec } from "./shared/types.ts"
+import { describeBlock, LoginBlockedError, type LoginHook } from "./logins.ts"
+import type { BatchProjectMessage, Draft, LoginNeed, Project, ProjectMessage, Report, ReportStatus, ReviewState, SessionStatus, SubagentSpec } from "./shared/types.ts"
 import { errorMessage, now, sanitizeSessionName, shortId } from "./util.ts"
 
 const STATUS_LABEL: Record<ReportStatus, string> = {
@@ -34,6 +35,8 @@ export const DRAFT_DEFAULTS = {
   revises: null,
   hold: false,
   sentBy: null,
+  needsLogin: [],
+  blockedBy: [],
 } satisfies Partial<Draft>
 
 const STATUS_ES: Record<SessionStatus, string> = {
@@ -123,6 +126,8 @@ export class Orchestration {
   private accounts: Accounts | null
   /** Los planes por pasos (avanzan solos, sin despertar a la orquestadora). */
   readonly plans: Plans
+  /** Los logins que frenan propuestas (lo pone Logins). */
+  private logins: LoginHook | null = null
 
   constructor(db: Db, hub: Hub, sessions: SessionManager, accounts: Accounts | null = null) {
     this.db = db
@@ -135,6 +140,10 @@ export class Orchestration {
       // Si la orquestadora quedó libre (por ejemplo, tras arrancar) y hay cola, se la entregamos.
       if (rec.kind === "orchestrator" && status === "idle") this.schedule(rec.projectId)
     })
+  }
+
+  setLogins(l: LoginHook) {
+    this.logins = l
   }
 
   // ------------------------------------------------------------------ vistas
@@ -181,6 +190,20 @@ export class Orchestration {
   broadcastDraft(id: string) {
     const d = this.db.getDraft(id)
     if (d) this.hub.broadcast({ type: "draft", draft: d })
+    if (d?.blockedBy.length) this.logins?.poke()
+  }
+
+  /**
+   * Cambió el estado de un login que frena propuestas de este proyecto: se re-emiten con su `blockedBy` nuevo y, en
+   * AFK, las que quedaron libres salen solas. Solo salen las que ya estaban listas (la cola sin leer las deja en
+   * preparación, y esa compuerta no se toca): si todavía están en preparación, salen al cerrarse la revisión.
+   */
+  loginsChanged(projectId: string) {
+    const open = this.db.listDrafts({ projectId, states: ["staged", "ready"] }).filter((d) => d.needsLogin.length)
+    for (const d of open) this.broadcastDraft(d.id)
+    const afk = this.db.getProject(projectId)?.afk
+    if (!afk) return
+    for (const d of open) if (d.state === "ready" && !d.hold && !d.blockedBy.length) void this.sendAuto(d)
   }
 
   private broadcastReport(id: string) {
@@ -657,8 +680,10 @@ export class Orchestration {
           this.broadcastDraft(d.id)
         }
       }
-      const auto = afk && readMessages === 0 ? staged.filter((d) => !d.hold) : []
-      const waiting = staged.length - auto.length
+      // Las frenadas por un login esperan: cuando se liberan salen solas (ver loginsChanged).
+      const eligible = afk && readMessages === 0 ? staged.filter((d) => !d.hold) : []
+      const auto = eligible.filter((d) => !d.blockedBy.length)
+      const waiting = staged.length - eligible.length
       const orch = this.orchestratorOf(projectId)
       if (waiting) {
         this.hub.broadcast({
@@ -684,6 +709,9 @@ export class Orchestration {
 
   /** Envía sola una propuesta en AFK. Si no sale, queda lista para que la apruebe el usuario, con un aviso. */
   private async sendAuto(d: Draft) {
+    // Frenada por un login: no sale sola; se libera cuando el login queda en ok (ver loginsChanged).
+    const fresh = this.db.getDraft(d.id)
+    if (!fresh || fresh.state !== "ready" || fresh.blockedBy.length) return
     try {
       await this.sendDraft(d.id, {}, true)
     } catch (err) {
@@ -718,6 +746,13 @@ export class Orchestration {
     return `\n\n⚠️ Hay en la cola: ${parts.join(" y ")}. Leelos con read_results antes de terminar: tus propuestas no se liberan hasta que la cola esté vacía.`
   }
 
+  /** Si la propuesta está frenada por un login, lo que hay que saber (para las respuestas de propose_* y update_proposal). */
+  loginNote(id: string): string {
+    const d = this.db.getDraft(id)
+    if (!d?.blockedBy.length) return d?.needsLogin.length ? " Los logins que pide ya están: no la frena nada." : ""
+    return ` ⛔ Frenada: falta loguear ${d.blockedBy.map(describeBlock).join(", ")}. No sale (tampoco en AFK) hasta que el usuario se loguee; se libera sola.`
+  }
+
   /** Qué va a pasar con una propuesta cuando la orquestadora termine el turno (para las respuestas de propose_*). */
   releaseNote(projectId: string, d: Pick<Draft, "hold">, createsSession = false): string {
     if (!this.db.getProject(projectId)?.afk) return createsSession ? "después el usuario la tiene que aprobar para que se cree" : "después la aprueba el usuario"
@@ -728,7 +763,7 @@ export class Orchestration {
 
   proposePrompt(
     orch: SessionRecord,
-    input: { session: string; title: string; prompt: string; subagents?: unknown; fresh?: boolean; model?: string | null; effort?: string | null; hold?: boolean }
+    input: { session: string; title: string; prompt: string; subagents?: unknown; fresh?: boolean; model?: string | null; effort?: string | null; hold?: boolean; needsLogin?: LoginNeed[] }
   ): string {
     const target = this.findSessionByName(orch.projectId, input.session)
     if (!target || target.kind !== "worker") {
@@ -758,17 +793,18 @@ export class Orchestration {
       ...DRAFT_DEFAULTS,
       ...choice,
       hold: input.hold === true,
+      needsLogin: input.needsLogin ?? [],
     }
     this.db.insertDraft(d)
     this.broadcastDraft(d.id)
     this.broadcastProject(orch.projectId)
     const subs = d.subagents.length ? ` Con ${d.subagents.length} ${d.subagents.length === 1 ? "subagente" : "subagentes"} (${d.subagents.map((s) => s.name).join(", ")}).` : ""
-    return `Propuesta ${d.id} creada para ${target.name}${d.fresh ? " (empieza de cero)" : ""}${this.choiceNote(d)}.${subs} Queda en preparación hasta que termines el turno; ${this.releaseNote(orch.projectId, d)}.${this.openDraftGuard(orch.projectId)}`
+    return `Propuesta ${d.id} creada para ${target.name}${d.fresh ? " (empieza de cero)" : ""}${this.choiceNote(d)}.${subs} Queda en preparación hasta que termines el turno; ${this.releaseNote(orch.projectId, d)}.${this.loginNote(d.id)}${this.openDraftGuard(orch.projectId)}`
   }
 
   proposeSession(
     orch: SessionRecord,
-    input: { name: string; role: string; title: string; prompt: string; subagents?: unknown; model?: string | null; effort?: string | null; hold?: boolean }
+    input: { name: string; role: string; title: string; prompt: string; subagents?: unknown; model?: string | null; effort?: string | null; hold?: boolean; needsLogin?: LoginNeed[] }
   ): string {
     const name = sanitizeSessionName(input.name).toUpperCase()
     if (!name) throw new Error("El nombre de la sesión no es válido (usá letras, números y guiones).")
@@ -796,11 +832,12 @@ export class Orchestration {
       ...DRAFT_DEFAULTS,
       ...choice,
       hold: input.hold === true,
+      needsLogin: input.needsLogin ?? [],
     }
     this.db.insertDraft(d)
     this.broadcastDraft(d.id)
     this.broadcastProject(orch.projectId)
-    return `Propuesta ${d.id} creada: sesión nueva ${name}${this.choiceNote(d)}. Queda en preparación hasta que termines el turno; ${this.releaseNote(orch.projectId, d, true)}.${this.openDraftGuard(orch.projectId)}`
+    return `Propuesta ${d.id} creada: sesión nueva ${name}${this.choiceNote(d)}. Queda en preparación hasta que termines el turno; ${this.releaseNote(orch.projectId, d, true)}.${this.loginNote(d.id)}${this.openDraftGuard(orch.projectId)}`
   }
 
   updateProposal(
@@ -816,12 +853,14 @@ export class Orchestration {
       effort?: string | null
       steps?: StepInput[]
       hold?: boolean
+      /** Reemplaza los logins que la frenan ([] los saca). */
+      needsLogin?: LoginNeed[]
     }
   ): string {
     const d = this.db.getDraft(input.id)
     if (!d || d.projectId !== orch.projectId) throw new Error(`No existe la propuesta ${input.id}.`)
     if (d.kind === "plan" && d.state !== "discarded")
-      return this.plans.update(orch, d, { title: input.title, steps: input.steps, hold: input.hold }) + this.openDraftGuard(orch.projectId)
+      return this.plans.update(orch, d, { title: input.title, steps: input.steps, hold: input.hold, needsLogin: input.needsLogin }) + this.loginNote(d.id) + this.openDraftGuard(orch.projectId)
     if (d.state === "sent" || d.state === "discarded")
       throw new Error(`La propuesta ${d.id} ya fue ${d.state === "sent" ? "enviada" : "descartada"}; creá una nueva si hace falta.`)
     const patch: Partial<Draft> = { state: "staged", updatedAt: now(), revision: d.revision + 1 }
@@ -830,6 +869,7 @@ export class Orchestration {
     if (input.subagents !== undefined) patch.subagents = normalizeSubagents(input.subagents)
     if (input.fresh !== undefined && d.kind === "prompt") patch.fresh = input.fresh
     if (input.hold !== undefined) patch.hold = input.hold
+    if (input.needsLogin !== undefined) patch.needsLogin = input.needsLogin
     if (input.session !== undefined && d.kind === "prompt") {
       const target = this.findSessionByName(orch.projectId, input.session)
       if (!target || target.kind !== "worker") throw new Error(`No existe la sesión "${input.session}".`)
@@ -848,7 +888,7 @@ export class Orchestration {
     this.broadcastDraft(d.id)
     this.broadcastProject(orch.projectId)
     const updated = this.db.getDraft(d.id)!
-    return `Propuesta ${d.id} actualizada (revisión ${d.revision + 1})${this.choiceNote(updated)}.${input.hold !== undefined ? ` ${this.releaseNote(orch.projectId, updated)}.` : ""}${this.openDraftGuard(orch.projectId)}`
+    return `Propuesta ${d.id} actualizada (revisión ${d.revision + 1})${this.choiceNote(updated)}.${input.hold !== undefined ? ` ${this.releaseNote(orch.projectId, updated)}.` : ""}${this.loginNote(d.id)}${this.openDraftGuard(orch.projectId)}`
   }
 
   /** Una sesión con un plan en curso no recibe otros prompts en el medio: los reportes se mezclarían. */
@@ -1012,13 +1052,19 @@ export class Orchestration {
   async sendDraft(
     id: string,
     edits: DraftEdits & { name?: string; role?: string },
-    auto = false
+    auto = false,
+    opts: { force?: boolean } = {}
   ): Promise<Draft> {
+    // Los logins que frenan se vuelven a mirar justo antes de salir: lo que se cacheó pudo vencerse.
+    const first = this.db.getDraft(id)
+    if (first?.needsLogin.length && first.state === "ready" && this.logins) await this.logins.refresh(first.projectId, first.needsLogin)
     const d = this.db.getDraft(id)
     if (!d) throw new Error("La propuesta no existe")
     if (d.state === "staged")
       throw new Error("La orquestadora todavía está revisando resultados: la propuesta se libera cuando termine.")
     if (d.state !== "ready") throw new Error("La propuesta ya no está pendiente")
+    // Frenada por un login: sale solo si el usuario la manda igual (force). El modo AFK nunca la fuerza.
+    if (d.blockedBy.length && !(opts.force === true && !auto)) throw new LoginBlockedError(d.blockedBy)
     const sentBy = auto ? "afk" : "user"
     if (d.kind === "plan") {
       await this.plans.approve(d, edits, auto)

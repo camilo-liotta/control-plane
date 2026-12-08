@@ -159,6 +159,7 @@ describe("entornos y credenciales", () => {
       accounts: { list: () => [], view: () => null },
       compaction: { list: () => [] },
       tasks: { list: () => [] },
+      logins: { list: () => [] },
       apps: { all: () => [] },
       environments: envs,
     } as unknown as Parameters<typeof snapshot>[0]

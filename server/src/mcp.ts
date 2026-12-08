@@ -7,6 +7,7 @@ import type { Apps } from "./apps.ts"
 import { version } from "./config.ts"
 import type { Clis } from "./clis.ts"
 import type { UserTasks } from "./user-tasks.ts"
+import type { Logins } from "./logins.ts"
 import type { Environments } from "./environments.ts"
 import type { Db, SessionRecord } from "./db.ts"
 import type { Orchestration } from "./orchestration.ts"
@@ -92,11 +93,22 @@ const stepSchema = z.object({
 
 const taskCliSchema = z
   .object({
-    id: z.string().min(1).describe("El id del CLI en el catálogo, tal como lo da list_clis (gh, gcloud, aws, vercel…)."),
+    id: z.string().min(1).describe('El id del CLI en el catálogo, tal como lo da list_clis (gh, gcloud, aws, vercel…), o "claude": la cuenta de Claude Code del proyecto.'),
     credential: z.number().int().min(0).optional().describe("Qué credencial, si el CLI tiene más de una (gcloud: 0 tu usuario, 1 las credenciales de aplicación). Por defecto, 0."),
   })
   .optional()
-  .describe("Si la tarea es loguearse o reautenticarse en un CLI del catálogo: cuál. La tarea muestra el botón para hacerlo ahí mismo y, si sale bien, se cierra sola y te aviso.")
+  .describe("Si la tarea es loguearse o reautenticarse en un CLI del catálogo (o en Claude Code, con id \"claude\"): cuál. La tarea muestra el botón para hacerlo ahí mismo y, si sale bien, se cierra sola y te aviso. Para pedir un login sin tarea, usá request_login.")
+
+const needsLoginSchema = z
+  .array(
+    z.object({
+      cli: z.string().min(1).describe('El id del CLI en el catálogo (list_clis), o "claude": la cuenta de Claude Code del proyecto.'),
+      credential: z.number().int().min(0).optional().describe("Qué credencial, si el CLI tiene más de una (gcloud: 0 tu usuario, 1 las credenciales de aplicación). Por defecto, 0."),
+    })
+  )
+  .max(4)
+  .optional()
+  .describe("Logins que tienen que estar hechos para que esto salga (ej. un deploy que necesita gh o gcloud). Mientras falte alguno, la propuesta queda frenada —tampoco sale en AFK— y se libera sola cuando el usuario se loguea; con update_proposal reemplaza la lista ([] la saca).")
 
 const prioritySchema = z
   .number()
@@ -187,7 +199,7 @@ function wrap<A>(fn: (args: A) => string | Promise<string>) {
   }
 }
 
-type McpDeps = { db: Db; sessions: SessionManager; orchestration: Orchestration; clis?: Clis; tasks?: UserTasks; environments?: Environments; apps?: Apps }
+type McpDeps = { db: Db; sessions: SessionManager; orchestration: Orchestration; clis?: Clis; tasks?: UserTasks; logins?: Logins; environments?: Environments; apps?: Apps }
 
 /** Herramientas de control-plane que ve cada sesión según su rol. `record` anota el hash del esquema de cada una. */
 function buildServer(self: SessionRecord, deps: McpDeps, record?: Record<string, string>): McpServer {
@@ -313,7 +325,28 @@ function buildServer(self: SessionRecord, deps: McpDeps, record?: Record<string,
           "Qué CLIs del catálogo están instalados (gh, gcloud, aws, wrangler, vercel, psql…), su versión y si están logueados o con la sesión vencida. Consultalo antes de depender de uno, o si uno te falla por credenciales.",
         annotations: { readOnlyHint: true },
       },
-      wrap(() => clis.summary())
+      wrap(async () => {
+        const list = await clis.summary()
+        return deps.logins ? `${list}\n${await deps.logins.claudeLine(self.projectId)}` : list
+      })
+    )
+  }
+
+  if (deps.logins) {
+    const logins = deps.logins
+    server.registerTool(
+      "request_login",
+      {
+        title: "Pedirle al usuario que se loguee",
+        description:
+          'Le pide al usuario que se loguee en un CLI (gh, gcloud, aws…) o en Claude Code (cli "claude"): en tu mensaje aparece un botón para hacerlo ahí mismo, sin crear una tarea. Cuando queda logueado te llega un aviso; si lo descarta, también. Si ya está logueado no crea nada y te lo dice. Seguí con lo que no dependa de esto. Para lo que no es un login, usá create_user_task.',
+        inputSchema: {
+          cli: z.string().min(1).describe('El id del CLI en el catálogo, tal como lo da list_clis (gh, gcloud, aws, vercel…), o "claude": la cuenta de Claude Code del proyecto.'),
+          credential: z.number().int().min(0).optional().describe("Qué credencial, si el CLI tiene más de una (gcloud: 0 tu usuario, 1 las credenciales de aplicación). Por defecto, 0."),
+          why: z.string().optional().describe("Para qué hace falta, en una línea."),
+        },
+      },
+      wrap((args: { cli: string; credential?: number; why?: string }) => logins.request(self, args))
     )
   }
 
@@ -435,6 +468,12 @@ function buildServer(self: SessionRecord, deps: McpDeps, record?: Record<string,
   }
 
   if (self.kind === "orchestrator") {
+    /** Los `needsLogin` de una propuesta: validados y con su estado ya consultado. Sin logins en el server, no se admiten. */
+    const needs = async (input: { cli: string; credential?: number }[] | undefined) => {
+      if (!input?.length) return input === undefined ? undefined : []
+      if (!deps.logins) throw new Error("Los logins no están disponibles")
+      return deps.logins.needs(self.projectId, input)
+    }
     /** Los planes se tocan solo desde la orquestadora de su proyecto. */
     const ownPlan = (id: string) => {
       const d = db.getDraft(id)
@@ -455,10 +494,11 @@ function buildServer(self: SessionRecord, deps: McpDeps, record?: Record<string,
           model: requiredModelSchema,
           effort: requiredEffortSchema,
           hold: holdSchema,
+          needsLogin: needsLoginSchema,
         },
       },
-      wrap((args: { session: string; title: string; prompt: string; subagents?: unknown; fresh?: boolean; model?: string | null; effort?: string | null; hold?: boolean }) =>
-        orchestration.proposePrompt(self, args)
+      wrap(async (args: { session: string; title: string; prompt: string; subagents?: unknown; fresh?: boolean; model?: string | null; effort?: string | null; hold?: boolean; needsLogin?: { cli: string; credential?: number }[] }) =>
+        orchestration.proposePrompt(self, { ...args, needsLogin: await needs(args.needsLogin) })
       )
     )
 
@@ -477,10 +517,11 @@ function buildServer(self: SessionRecord, deps: McpDeps, record?: Record<string,
           model: requiredModelSchema,
           effort: requiredEffortSchema,
           hold: holdSchema,
+          needsLogin: needsLoginSchema,
         },
       },
-      wrap((args: { name: string; role: string; title: string; prompt: string; subagents?: unknown; model?: string | null; effort?: string | null; hold?: boolean }) =>
-        orchestration.proposeSession(self, args)
+      wrap(async (args: { name: string; role: string; title: string; prompt: string; subagents?: unknown; model?: string | null; effort?: string | null; hold?: boolean; needsLogin?: { cli: string; credential?: number }[] }) =>
+        orchestration.proposeSession(self, { ...args, needsLogin: await needs(args.needsLogin) })
       )
     )
 
@@ -500,13 +541,14 @@ function buildServer(self: SessionRecord, deps: McpDeps, record?: Record<string,
           model: modelSchema,
           effort: effortSchema,
           hold: holdSchema,
+          needsLogin: needsLoginSchema,
           steps: z
             .array(stepSchema)
             .optional()
             .describe("Solo planes. Sin aprobar: todos los pasos. Aprobado y pausado: los pasos que faltan, como tienen que quedar (los hechos no se tocan); arma una propuesta de cambio que aprueba el usuario y, al aprobarla, el plan sigue."),
         },
       },
-      wrap((args: {
+      wrap(async (args: {
         id: string
         title?: string
         prompt?: string
@@ -517,8 +559,9 @@ function buildServer(self: SessionRecord, deps: McpDeps, record?: Record<string,
         effort?: string | null
         steps?: StepInput[]
         hold?: boolean
+        needsLogin?: { cli: string; credential?: number }[]
       }) =>
-        orchestration.updateProposal(self, args)
+        orchestration.updateProposal(self, { ...args, needsLogin: args.needsLogin === undefined ? undefined : await needs(args.needsLogin) })
       )
     )
 
@@ -537,10 +580,11 @@ function buildServer(self: SessionRecord, deps: McpDeps, record?: Record<string,
           title: z.string().describe("Título del plan."),
           steps: z.array(stepSchema).min(1).max(20).describe("Los pasos, en orden. model y effort son OBLIGATORIOS en cada uno (sonnet para implementar, haiku para lo mecánico, opus solo para diseño o revisión)."),
           hold: holdSchema,
+          needsLogin: needsLoginSchema.describe("Logins que tienen que estar hechos para que el plan arranque. Mientras falte alguno, el plan queda frenado —tampoco arranca en AFK— y se libera solo cuando el usuario se loguea."),
         },
       },
-      wrap((args: { session?: string; newSession?: { name: string; role: string }; title: string; steps: StepInput[]; hold?: boolean }) =>
-        orchestration.plans.propose(self, args)
+      wrap(async (args: { session?: string; newSession?: { name: string; role: string }; title: string; steps: StepInput[]; hold?: boolean; needsLogin?: { cli: string; credential?: number }[] }) =>
+        orchestration.plans.propose(self, { ...args, needsLogin: await needs(args.needsLogin) })
       )
     )
 

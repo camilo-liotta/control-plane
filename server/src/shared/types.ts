@@ -682,6 +682,43 @@ export interface Draft {
   hold: boolean
   /** Quién la aprobó: vos ("user") o el modo AFK ("afk"). null mientras no se envió. */
   sentBy: "user" | "afk" | null
+  /** Logins que pidió la orquestadora antes de que esto pueda salir ([] si ninguno). En un plan, frena que arranque. */
+  needsLogin: LoginNeed[]
+  /** De esos, los que todavía no están en "ok" (los calcula el server; "unknown" cuenta). [] = no está frenada. */
+  blockedBy: LoginNeedState[]
+}
+
+/** Algo que hay que loguear para seguir: un CLI del catálogo o, con cli "claude", la cuenta de Claude Code del proyecto. */
+export interface LoginNeed {
+  cli: string
+  credential: number
+}
+
+/** Ese login con su estado ahora. */
+export interface LoginNeedState extends LoginNeed {
+  /** "GitHub CLI", "Claude Code (Principal)". */
+  name: string
+  /** La credencial, si el CLI tiene varias. */
+  label: string | null
+  state: CliAuthState
+  /** Solo con cli "claude": la cuenta de Claude Code a loguear (POST /api/accounts/:id/login). */
+  accountId: string | null
+}
+
+/** Un pedido de login hecho desde el chat con request_login. */
+export interface LoginRequest {
+  /** "lr_…": la web encuentra la tarjeta del chat por este id. */
+  id: string
+  projectId: string
+  /** Quién lo pidió. */
+  sessionId: string
+  need: LoginNeed
+  why: string | null
+  status: "pending" | "done" | "dismissed"
+  createdAt: number
+  doneAt: number | null
+  /** El login con su estado ahora (nombre, credencial, cuenta a loguear): para dibujar la tarjeta sin cruzar datos. */
+  state: LoginNeedState
 }
 
 export type AfkEndReason = "user" | "until" | "budget"
@@ -945,6 +982,8 @@ export interface Snapshot {
   compactions: CompactionState[]
   turns: { sessionId: string; turn: TurnProgress }[]
   tasks: UserTask[]
+  /** Pedidos de login: los pendientes y los cerrados en las últimas 24 h. */
+  loginRequests: LoginRequest[]
   /** Entornos con sus credenciales, sin los secretos. */
   environments: Environment[]
   apps: AppView[]
@@ -1117,6 +1156,8 @@ export type ServerMessage =
   /** Solo a la web: si hay una app de escritorio conectada (al conectar y cuando cambia). */
   | { type: "desktop"; connected: boolean }
   | { type: "task"; task: UserTask }
+  /** Un pedido de login nuevo o que cambió (el pedido entero: se reemplaza por id). */
+  | { type: "login_request"; request: LoginRequest }
   /** Cambió un entorno o sus credenciales (sin los secretos). */
   | { type: "environment"; environment: Environment }
   | { type: "environment_removed"; id: string; projectId: string }
@@ -1181,9 +1222,9 @@ export interface UserTask {
 }
 
 export interface UserTaskCli {
-  /** El id del catálogo de CLIs (gh, gcloud, aws…). */
+  /** El id del catálogo de CLIs (gh, gcloud, aws…), o "claude": la cuenta de Claude Code del proyecto. */
   id: string
-  /** Qué credencial, si tiene más de una (gcloud: 0 tu usuario, 1 las de aplicación). */
+  /** Qué credencial, si tiene más de una (gcloud: 0 tu usuario, 1 las de aplicación). Con "claude", 0. */
   credential: number
 }
 

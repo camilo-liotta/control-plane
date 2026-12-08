@@ -37,6 +37,7 @@ import { Overview } from "./overview.ts"
 import { CliUsage } from "./cli-usage.ts"
 import { Clis } from "./clis.ts"
 import { UserTasks } from "./user-tasks.ts"
+import { Logins } from "./logins.ts"
 import { Environments } from "./environments.ts"
 import { SkillMarket } from "./skill-market.ts"
 import { Tools } from "./tools.ts"
@@ -246,6 +247,8 @@ async function main() {
   })
   const clis = new Clis({ onChange: () => hub.broadcast({ type: "clis_changed" }), usage })
   const tasks = new UserTasks({ db, hub, sessions, clis })
+  // Los logins que piden las sesiones o que frenan propuestas, con el sondeo que los renueva.
+  const logins = new Logins({ db, hub, sessions, clis, accounts, tasks, orchestration })
   // Los entornos toman la URL de su app levantada; si la app se borra, quedan con la suya.
   const apps: Apps = new Apps({ db, hub, home: config.home, onRemove: (a) => environments.appRemoved(a.projectId) })
   const appView = (id: string) => {
@@ -253,7 +256,7 @@ async function main() {
     return a ? apps.view(a) : null
   }
   const environments = new Environments({ db, hub, sessions, app: appView })
-  const deps = { db, hub, sessions, orchestration, afk, attachments, accounts, compaction, tools, overview: new Overview(db), skillMarket, clis, tasks, environments, editor: new Editor({ home: config.home }), apps }
+  const deps = { db, hub, sessions, orchestration, afk, attachments, accounts, compaction, tools, overview: new Overview(db), skillMarket, clis, tasks, logins, environments, editor: new Editor({ home: config.home }), apps }
   // `remote` se crea más abajo: se lee recién al armar cada resumen.
   hub.setSummary(() => desktopSummary({ ...deps, remote: () => remote.control.active }))
 
@@ -337,6 +340,7 @@ async function main() {
     compaction.dispose()
     clis.dispose()
     tasks.dispose()
+    logins.dispose()
     hub.dispose()
     // El acceso remoto primero: nadie entra mientras se cierra lo demás (y `enabled` queda guardado para el próximo arranque).
     await remote.control.shutdown().catch(() => {})

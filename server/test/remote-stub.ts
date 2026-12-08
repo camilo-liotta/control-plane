@@ -29,6 +29,7 @@ export function stubDeps(over: Partial<RoutesDeps> = {}): RoutesDeps {
     skillMarket: {},
     clis: {},
     tasks: {},
+    logins: {},
     environments: {},
     editor: {},
     apps: {},
