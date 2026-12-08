@@ -1059,6 +1059,8 @@ export interface Snapshot {
   tasks: UserTask[]
   /** Pedidos de login: los pendientes y los cerrados en las últimas 24 h. */
   loginRequests: LoginRequest[]
+  /** Pedidos de secretos (sin valores): los pendientes y los cerrados en las últimas 24 h. */
+  secretRequests: SecretRequest[]
   /** Entornos con sus credenciales, sin los secretos. */
   environments: Environment[]
   apps: AppView[]
@@ -1233,6 +1235,8 @@ export type ServerMessage =
   | { type: "task"; task: UserTask }
   /** Un pedido de login nuevo o que cambió (el pedido entero: se reemplaza por id). */
   | { type: "login_request"; request: LoginRequest }
+  /** Un pedido de secretos nuevo o que cambió (el pedido entero: se reemplaza por id). Nunca lleva valores. */
+  | { type: "secret_request"; request: SecretRequest }
   /** Cambió un entorno o sus credenciales (sin los secretos). */
   | { type: "environment"; environment: Environment }
   | { type: "environment_removed"; id: string; projectId: string }
@@ -1505,4 +1509,52 @@ export interface EnvFileContent {
   text: string
   mtimeMs: number
   hash: string
+}
+
+/** Adónde va un valor que carga el usuario (ver secret-requests.ts). Nunca se guarda en otro lado. */
+export type SecretTarget =
+  /** Un .env (key null = la clave del campo); se crea con 0600 si no existe; base "session" = la carpeta (worktree) de la sesión que lo pidió. */
+  | { kind: "env"; path: string; key: string | null; base: "project" | "session" }
+  /** El valor va por stdin o en la variable $CP_SECRET; nunca adentro del texto del comando. */
+  | { kind: "command"; command: string; input: "stdin" | "env"; cwd: "project" | "session" }
+
+export interface SecretField {
+  /** Ej. STRIPE_SECRET_KEY (también la clave por defecto del .env). */
+  key: string
+  /** Cómo se lo explica al usuario. */
+  label: string | null
+  /** De dónde sacarlo (puede tener un link) o qué formato tiene. */
+  hint: string | null
+  /** Regex opcional para validar. */
+  pattern: string | null
+  /** Ofrecer "Generar" (aleatorio) para secretos que solo tienen que ser random. */
+  generate: boolean
+  optional: boolean
+  /** Al menos uno. */
+  targets: SecretTarget[]
+}
+
+export interface SecretTargetResult {
+  field: string
+  /** Índice en `targets` del campo. */
+  target: number
+  ok: boolean
+  /** Lo que imprimió el comando (recortado y sin el valor); null si no hubo salida o no era un comando. */
+  output: string | null
+}
+
+/** Un pedido de secretos hecho con request_secrets. Nunca lleva valores. */
+export interface SecretRequest {
+  /** "sr_…": la web encuentra la tarjeta del chat por este id. */
+  id: string
+  projectId: string
+  /** Quién lo pidió. */
+  sessionId: string
+  title: string
+  why: string | null
+  fields: SecretField[]
+  status: "pending" | "running" | "done" | "failed" | "dismissed"
+  results: SecretTargetResult[] | null
+  createdAt: number
+  doneAt: number | null
 }
