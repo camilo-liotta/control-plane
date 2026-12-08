@@ -5,6 +5,7 @@ import { Link, useLocation } from "wouter"
 import { DraftCard } from "@/components/draft-card"
 import { ReportCard } from "@/components/report-card"
 import { LoginRequestRow } from "@/components/login-requests"
+import { SecretRequestRow } from "@/components/secret-pending"
 import { PriorityBadge } from "@/components/user-tasks"
 import { SessionLamp, TonePill } from "@/components/status"
 import { Badge } from "@/components/ui/badge"
@@ -13,7 +14,7 @@ import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { inboxCounts, taskWaits } from "@shared/inbox-count"
 import { orderTasks } from "@shared/task-order"
-import type { Draft, LoginRequest, Report, Session, UserTask } from "@shared/types"
+import type { Draft, LoginRequest, SecretRequest, Report, Session, UserTask } from "@shared/types"
 import { needReason } from "@/lib/status"
 import { useStore } from "@/lib/store"
 import { useUi } from "@/lib/ui"
@@ -27,6 +28,8 @@ interface Bucket {
   todo: UserTask[]
   /** Pedidos de login de las sesiones (request_login) que siguen pendientes. */
   logins: LoginRequest[]
+  /** Pedidos de datos (request_secrets) por cargar. */
+  secrets: SecretRequest[]
   ready: Draft[]
   staged: Draft[]
   /** Planes en pausa: esperan a la orquestadora o a vos. */
@@ -66,6 +69,7 @@ function summary(b: Bucket, afk: boolean) {
     b.needs.length && plural(b.needs.length, "te necesita", "te necesitan"),
     blocking && plural(blocking, "tarea te espera", "tareas te esperan"),
     b.logins.length && plural(b.logins.length, "login pendiente", "logins pendientes"),
+    b.secrets.length && plural(b.secrets.length, "pedido de datos", "pedidos de datos"),
     b.todo.length - blocking && plural(b.todo.length - blocking, "tarea", "tareas"),
     b.ready.length && (afk ? plural(b.ready.length, "espera tu vuelta", "esperan tu vuelta") : plural(b.ready.length, "propuesta lista", "propuestas listas")),
     b.staged.length && `${b.staged.length} en preparación`,
@@ -87,6 +91,7 @@ export function InboxSheet() {
   const compactions = useStore((s) => s.compactions)
   const tasks = useStore((s) => s.tasks)
   const loginRequests = useStore((s) => s.loginRequests)
+  const secretRequests = useStore((s) => s.secretRequests)
   const [location] = useLocation()
   const here = /^\/p\/([^/]+)/.exec(location)?.[1]
   // Lo que plegaste o abriste a mano; se olvida cada vez que se abre la Bandeja.
@@ -97,7 +102,7 @@ export function InboxSheet() {
 
   const byProject: Record<string, Bucket> = {}
   const bucket = (projectId: string) =>
-    (byProject[projectId] ??= { projectId, needs: [], todo: [], logins: [], ready: [], staged: [], paused: [], queue: [], urgent: false, latest: 0 })
+    (byProject[projectId] ??= { projectId, needs: [], todo: [], logins: [], secrets: [], ready: [], staged: [], paused: [], queue: [], urgent: false, latest: 0 })
   const touch = (b: Bucket, at: number) => {
     b.latest = Math.max(b.latest, at)
     return b
@@ -111,6 +116,9 @@ export function InboxSheet() {
   }
   for (const r of Object.values(loginRequests).sort((a, b) => a.createdAt - b.createdAt)) {
     if (r.status === "pending") touch(bucket(r.projectId), r.createdAt).logins.push(r)
+  }
+  for (const r of Object.values(secretRequests).sort((a, b) => a.createdAt - b.createdAt)) {
+    if (r.status === "pending" || r.status === "failed") touch(bucket(r.projectId), r.createdAt).secrets.push(r)
   }
   // El mismo orden que en el tablero del proyecto: las que frenan, por prioridad, por fecha.
   for (const b of Object.values(byProject)) b.todo = orderTasks(b.todo)
@@ -229,6 +237,13 @@ export function InboxSheet() {
                     <Rows>
                       {b.logins.map((r) => (
                         <LoginRequestRow key={r.id} request={r} />
+                      ))}
+                    </Rows>
+                  </Group>
+                  <Group title="Datos para cargar" count={b.secrets.length}>
+                    <Rows>
+                      {b.secrets.map((r) => (
+                        <SecretRequestRow key={r.id} request={r} onGo={close} />
                       ))}
                     </Rows>
                   </Group>
