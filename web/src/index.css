@@ -409,7 +409,21 @@
   animation: reveal-flash 1.8s ease-out;
 }
 
+/* Llegó una tarea para vos: un aro que se abre y se desvanece alrededor del chip, una sola vez. */
+@keyframes task-chip-ping {
+  0% {
+    box-shadow: 0 0 0 0 color-mix(in oklch, var(--status-attention) 50%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 10px transparent;
+  }
+}
+.task-chip-ping {
+  animation: task-chip-ping 1.2s ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .task-chip-ping,
   .lamp[data-pulse="true"]::after,
   .streaming-caret::after,
   .node-pulse,

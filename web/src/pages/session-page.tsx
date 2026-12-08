@@ -12,6 +12,7 @@ import { PageHeader } from "@/components/page-header"
 import { SessionPanel } from "@/components/session-panel"
 import { SessionLamp, StatusPill } from "@/components/status"
 import { FileRefScope } from "@/components/file-ref"
+import { FloatingTasks } from "@/components/floating-tasks"
 import { TerminalTargetProvider } from "@/components/take-to-terminal"
 import { TerminalPanel } from "@/components/terminal-panel"
 import { Timeline } from "@/components/timeline/timeline"
@@ -437,6 +438,7 @@ export function SessionPage({ projectId, sessionId }: { projectId: string; sessi
                 Ir a lo último
               </button>
             )}
+            <FloatingTasks projectId={project.id} />
             </div>
             {respond && <Composer session={session} dropTarget={column} />}
             {manage && <TerminalPanel session={session} />}

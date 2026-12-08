@@ -89,6 +89,20 @@ bash scripts/ux/webkit/run.sh stop
 
 Corre en un gnome-shell headless aislado, con su propio Wayland y su propio D-Bus, así que no toca tu sesión. Imprime las fuentes cargadas, si anda oklch y color-mix, y el radio y la sombra de la hoja. Necesita `python3-gi` y `gir1.2-webkit2-4.1`.
 
+Con `CP_UX_JS='<javascript>'` el banco corre ese código en la página antes de capturar (abrir un panel, apretar un atajo con un `KeyboardEvent`…): `CP_UX_JS='document.querySelector("[data-floating-tasks-chip]").click(); 1' bash scripts/ux/webkit/run.sh <url> dark <png>`.
+
+## Tareas flotantes (prueba de punta a punta)
+
+```bash
+env -u NODE_ENV npm run build -w web
+CP_UX_HOME=~/.cache/cp-ux/floating CP_UX_PORT=4740 node scripts/ux/ux.mjs server --reset
+CP_UX_HOME=~/.cache/cp-ux/floating CP_UX_PORT=4740 node scripts/ux/ux.mjs seed
+CP_UX_HOME=~/.cache/cp-ux/floating CP_UX_PORT=4740 node scripts/ux/ux.mjs browser
+CP_UX_HOME=~/.cache/cp-ux/floating CP_UX_PORT=4740 node scripts/ux/e2e-floating-tasks.mjs
+```
+
+Recorre el chip y la tarjeta a 1440, 900 y 380 px, claro y oscuro, con la terminal abierta y cerrada, y las interacciones (Esc, clic afuera, Alt+P, fijar, otra sesión, hecha, tarea nueva). Capturas en `~/.cache/cp-ux/floating-tasks`.
+
 ## Apagar (siempre por pid)
 
 ```bash

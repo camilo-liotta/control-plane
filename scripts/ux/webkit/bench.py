@@ -1,6 +1,7 @@
 # Banco WebKitGTK (WebKit2 4.1: el motor de la app de escritorio en Linux). Carga una URL, pone el
 # tema, mide lo que importa de la base (fuentes, oklch, color-mix, la hoja) y captura la ventana.
 # Uso: lo llama run.sh. Necesita python3-gi y gir1.2-webkit2-4.1.
+import os
 import sys
 import gi
 gi.require_version("Gtk", "3.0"); gi.require_version("WebKit2", "4.1"); gi.require_version("Gdk", "3.0")
@@ -31,7 +32,10 @@ def tick():
         js(f'localStorage.setItem("theme", "{theme}"); location.reload(); 1')
     elif step["n"] == 3:
         js(CHECK, lambda v: print(v, flush=True))
-    elif step["n"] == 4:
+    elif step["n"] == 4 and os.environ.get("CP_UX_JS"):
+        # Un paso propio antes de la captura (abrir un panel, apretar un atajo…), con su resultado en la salida.
+        js(os.environ["CP_UX_JS"], lambda v: print("JS:", v, flush=True))
+    elif step["n"] == (5 if os.environ.get("CP_UX_JS") else 4):
         w = view.get_window()
         Gdk.pixbuf_get_from_window(w, 0, 0, w.get_width(), w.get_height()).savev(out, "png", [], [])
         Gtk.main_quit()

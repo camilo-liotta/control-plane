@@ -57,27 +57,23 @@ export function PriorityBadge({ priority, className }: { priority: number | null
   )
 }
 
-/** El tablero de tareas para vos del proyecto: lo que las sesiones necesitan que hagas. */
-export function UserTasksCard({ project }: { project: Project }) {
+/**
+ * Las tareas de un proyecto como las muestran el tablero y el panel flotante: las abiertas en su
+ * orden, el filtro por etiqueta y las que cerraste y todavía se pueden deshacer (se esconden sin
+ * desmontarse, así no se pierde la nota).
+ */
+export function useProjectTasks(projectId: string) {
   const all = useStore((s) => s.tasks)
-  const [adding, setAdding] = useState(false)
-  const [showClosed, setShowClosed] = useState(false)
   const [tag, setTag] = useState<string | null>(null)
-  // Las que cerraste y todavía se pueden deshacer: se esconden sin desmontarse (no se pierde la nota).
   const [closing, setClosing] = useState<ReadonlySet<string>>(new Set())
-  const [revealItem, setRevealItem] = useState<string | null>(null)
-  const section = useRef<HTMLElement>(null)
-  const tasks = useMemo(() => Object.values(all).filter((t) => t.projectId === project.id), [all, project.id])
+  const tasks = useMemo(() => Object.values(all).filter((t) => t.projectId === projectId), [all, projectId])
   const groups = useMemo(() => tagGroups(tasks), [tasks])
   const filter = tag && groups.has(tag) ? tag : null
   const mine = (t: UserTask) => !filter || t.tags.includes(filter)
   const allOpen = tasks.filter((t) => t.status === "open")
   const open = orderTasks(allOpen).filter(mine)
   const closed = tasks.filter((t) => t.status !== "open" && mine(t)).sort((a, b) => (b.closedAt ?? 0) - (a.closedAt ?? 0))
-  const shownOpen = allOpen.filter((t) => !closing.has(t.id))
-  const waiting = shownOpen.filter((t) => t.blocking).length
   const visible = open.filter((t) => !closing.has(t.id))
-  const count = visible.length
   // Si el grupo se deshizo (quedó una sola abierta), se saca el filtro.
   useEffect(() => {
     if (tag && !groups.has(tag)) setTag(null)
@@ -90,6 +86,62 @@ export function UserTasksCard({ project }: { project: Project }) {
       else next.delete(id)
       return next
     })
+
+  return {
+    groups,
+    filter,
+    setTag,
+    closing,
+    hide,
+    open,
+    closed,
+    visible,
+    /** Las que se ven, sin el filtro por etiqueta. */
+    shownOpen: allOpen.filter((t) => !closing.has(t.id)),
+  }
+}
+export type ProjectTasks = ReturnType<typeof useProjectTasks>
+
+/** El filtro por etiqueta (si hay uno) y las tareas abiertas: lo mismo en el tablero y en el panel flotante. */
+export function OpenTaskList({ view, revealItem }: { view: ProjectTasks; revealItem?: string | null }) {
+  const { open, visible, closing, groups, filter, setTag, hide } = view
+  return (
+    <>
+      {filter && (
+        <div className="px-4 pb-3 sm:px-5 [&>div]:mt-0">
+          <TagFilter group={groups.get(filter)!} onClear={() => setTag(null)} />
+        </div>
+      )}
+      {open.length > 0 && (
+        <ul className="divide-y border-t" hidden={visible.length === 0}>
+          {open.map((t) => (
+            <TaskRow
+              key={t.id}
+              task={t}
+              groups={groups}
+              onTag={setTag}
+              joined={closing.has(t.id) ? null : joinedWith(visible, visible.indexOf(t), groups)}
+              hidden={closing.has(t.id)}
+              onHide={(v) => hide(t.id, v)}
+              revealed={revealItem === t.id}
+            />
+          ))}
+        </ul>
+      )}
+    </>
+  )
+}
+
+/** El tablero de tareas para vos del proyecto: lo que las sesiones necesitan que hagas. */
+export function UserTasksCard({ project }: { project: Project }) {
+  const [adding, setAdding] = useState(false)
+  const [showClosed, setShowClosed] = useState(false)
+  const [revealItem, setRevealItem] = useState<string | null>(null)
+  const section = useRef<HTMLElement>(null)
+  const view = useProjectTasks(project.id)
+  const { closed, visible, shownOpen, setTag } = view
+  const waiting = shownOpen.filter((t) => t.blocking).length
+  const count = visible.length
 
   // Llegaste desde la Bandeja o un aviso: la tarea misma (abierta y a la vista) o, sin tarea, la sección.
   // El pedido se limpia recién después de mover la vista: si se limpiara antes, el efecto se volvería
@@ -148,28 +200,7 @@ export function UserTasksCard({ project }: { project: Project }) {
         </div>
       )}
 
-      {filter && (
-        <div className="px-4 pb-3 sm:px-5 [&>div]:mt-0">
-          <TagFilter group={groups.get(filter)!} onClear={() => setTag(null)} />
-        </div>
-      )}
-
-      {open.length > 0 && (
-        <ul className="divide-y border-t" hidden={count === 0}>
-          {open.map((t) => (
-            <TaskRow
-              key={t.id}
-              task={t}
-              groups={groups}
-              onTag={setTag}
-              joined={closing.has(t.id) ? null : joinedWith(visible, visible.indexOf(t), groups)}
-              hidden={closing.has(t.id)}
-              onHide={(v) => hide(t.id, v)}
-              revealed={revealItem === t.id}
-            />
-          ))}
-        </ul>
-      )}
+      <OpenTaskList view={view} revealItem={revealItem} />
 
       {closed.length > 0 && (
         <>
@@ -269,7 +300,8 @@ function useTaskTerminal(task: UserTask): TerminalTarget | null {
   return s ? { sessionId: s.id, projectId: s.projectId } : null
 }
 
-function TaskRow({
+/** Una tarea abierta: el mismo contenido y las mismas acciones en el tablero y en el panel flotante. */
+export function TaskRow({
   task,
   groups,
   onTag,
@@ -280,7 +312,7 @@ function TaskRow({
 }: {
   task: UserTask
   groups: Map<string, TagGroup>
-  onTag: (tag: string) => void
+  onTag?: (tag: string) => void
   joined: { tag: string; first: boolean; last: boolean } | null
   hidden: boolean
   onHide: (hidden: boolean) => void
@@ -351,7 +383,7 @@ function TaskRow({
               .filter((x) => groups.has(x))
               .map((x) => {
                 const g = groups.get(x)!
-                return <TagChip key={x} tag={x} count={`${g.done} de ${g.total}`} onClick={() => onTag(x)} />
+                return <TagChip key={x} tag={x} count={`${g.done} de ${g.total}`} onClick={onTag && (() => onTag(x))} />
               })}
             {task.blocking && (
               <span className="inline-flex items-center gap-1 font-medium text-status-attention">

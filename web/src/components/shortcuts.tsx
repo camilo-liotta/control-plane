@@ -9,6 +9,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
 import { isEditable, inTerminal } from "@/lib/edit-keys"
 import { isMac } from "@/lib/nav"
+import { closeFloatingUnpinned, isFloatingOpen, openTaskCount, useFloatingTasks } from "@/lib/floating-tasks"
 import { interruptSession, jumpToEnd } from "@/lib/session-actions"
 import { useProjects, useStore } from "@/lib/store"
 import { useUi } from "@/lib/ui"
@@ -75,6 +76,20 @@ export function GlobalShortcuts() {
           navigate(needsYouHref(to))
           return
         }
+        case "tasks": {
+          if (!projectId) return
+          e.preventDefault()
+          // En una conversación flotan; en el tablero ya está la tarjeta, y el atajo lleva hasta ella.
+          if (!sessionId) {
+            setUi({ reveal: { kind: "tasks", id: projectId, at: Date.now() } })
+            return
+          }
+          const floating = useFloatingTasks.getState()
+          if (isFloatingOpen(floating, projectId)) floating.close(projectId)
+          else if (openTaskCount(projectId) === 0) toast.message("No hay tareas abiertas en este proyecto", { id: "floating-tasks" })
+          else floating.open(projectId)
+          return
+        }
         case "jump-to-end":
           if (!sessionId) return
           e.preventDefault()
@@ -82,6 +97,12 @@ export function GlobalShortcuts() {
           return
         case "interrupt": {
           const session = sessionId ? sessions[sessionId] : undefined
+          // Con las tareas abiertas sin fijar, el Esc las cierra (y no cuenta para interrumpir).
+          if (!e.defaultPrevented && !overlayOpen() && projectId && closeFloatingUnpinned(projectId)) {
+            e.preventDefault()
+            esc.current.reset()
+            return
+          }
           if (e.defaultPrevented || overlayOpen() || session?.status !== "working") {
             esc.current.reset()
             return

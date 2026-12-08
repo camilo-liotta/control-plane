@@ -43,6 +43,18 @@ describe("atajos", () => {
     assert.equal(matchShortcut(key({ key: "n", code: "KeyN", ctrlKey: true }), linux), null)
   })
 
+  it("las tareas para vos: Alt+P en Linux, ⌥⌘P en la Mac, también desde el composer y sin chocar con el navegador", () => {
+    assert.equal(matchShortcut(key({ key: "p", code: "KeyP", altKey: true }), linux), "tasks")
+    assert.equal(matchShortcut(key({ key: "p", code: "KeyP", altKey: true }), inComposer), "tasks")
+    assert.equal(matchShortcut(key({ key: "π", code: "KeyP", altKey: true, metaKey: true }), mac), "tasks")
+    assert.equal(matchShortcut(key({ key: "π", code: "KeyP", altKey: true }), { ...mac, editable: true }), null, "⌥P solo escribe un carácter")
+    // Ctrl+P imprime; AltGr (Ctrl+Alt) no es un atajo.
+    assert.equal(matchShortcut(key({ key: "p", code: "KeyP", ctrlKey: true }), linux), null)
+    assert.equal(matchShortcut(key({ key: "p", code: "KeyP", altKey: true, ctrlKey: true }), linux), null)
+    assert.equal(shortcutText("tasks", false), "Alt+P")
+    assert.equal(shortcutText("tasks", true), "⌥⌘P")
+  })
+
   it("? y End solo fuera de un campo de texto; Ctrl / desde cualquier lado", () => {
     assert.equal(matchShortcut(key({ key: "?", code: "Minus", shiftKey: true }), linux), "help")
     assert.equal(matchShortcut(key({ key: "?", code: "Minus", shiftKey: true }), inComposer), null)
