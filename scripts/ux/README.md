@@ -91,6 +91,16 @@ Corre en un gnome-shell headless aislado, con su propio Wayland y su propio D-Bu
 
 Con `CP_UX_JS='<javascript>'` el banco corre ese código en la página antes de capturar (abrir un panel, apretar un atajo con un `KeyboardEvent`…): `CP_UX_JS='document.querySelector("[data-floating-tasks-chip]").click(); 1' bash scripts/ux/webkit/run.sh <url> dark <png>`.
 
+### Banco interactivo (teclas y puntero reales)
+
+```bash
+bash scripts/ux/webkit/run.sh serve http://127.0.0.1:4721/   # deja un WebView escuchando en un socket (serve.py)
+node scripts/ux/webkit/e2e-clamp.mjs                          # ejemplo: una guarda de render contra CP_UX_PORT
+bash scripts/ux/webkit/run.sh serve-stop                      # lo apaga (run.sh stop apaga también el gnome-shell)
+```
+
+`scripts/ux/webkit/wk.mjs` es el cliente: `const wk = await connect()` y `wk.load(url)`, `wk.js("return …")` (cuerpo de una función async), `wk.key("ctrl+s")` o `wk.key("alt+p")`, `wk.type("texto")`, `wk.click(x, y)`, `wk.drag(x0, y0, x1, y1)`, `wk.clip("texto")` / `wk.clipGet()` (el portapapeles propio de la sesión aislada), `wk.resize(w, h)` y `wk.shot(png)`. Las teclas y el puntero son eventos Gdk (WebKit los toma como de verdad: `isTrusted`, `code`, pointer capture), no `KeyboardEvent` sintéticos. Hay que cerrar el cliente (`wk.close()`) para que el script termine.
+
 ## Tareas flotantes (prueba de punta a punta)
 
 ```bash

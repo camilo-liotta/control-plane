@@ -35,7 +35,7 @@ export function PageHeader({
         >
           {title}
         </h1>
-        {subtitle && <div className="mt-0.5 line-clamp-2 text-xs leading-snug text-muted-foreground sm:truncate">{subtitle}</div>}
+        {subtitle && <div className="mt-0.5 line-clamp-2 text-xs leading-snug text-muted-foreground sm:block sm:truncate">{subtitle}</div>}
       </div>
       {actions && <div className="flex shrink-0 items-center gap-1.5">{actions}</div>}
     </header>
