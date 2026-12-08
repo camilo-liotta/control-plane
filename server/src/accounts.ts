@@ -1,4 +1,5 @@
 import { execFile } from "node:child_process"
+import { createHash } from "node:crypto"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -172,12 +173,13 @@ export class Accounts {
   }
 
   /**
-   * Cuándo se tocó por última vez el archivo de credenciales de la cuenta (null si no hay: en macOS el login vive en el llavero).
-   * Un login nuevo (desde acá o desde una terminal) lo reescribe: es la prueba de que cambió algo, que `auth status` no da.
+   * Una huella del archivo de credenciales de la cuenta (null si no hay: en macOS el login vive en el llavero). Un login nuevo (desde
+   * acá o desde una terminal) lo cambia: es la prueba de que algo cambió, que `auth status` no da. Es el hash del contenido, no la fecha:
+   * Claude Code reescribe el archivo (con los tokens vacíos) cada vez que falla al renovar la sesión, y eso no es un login nuevo.
    */
-  credentialsStamp(a: AccountRecord): number | null {
+  credentialsStamp(a: AccountRecord): string | null {
     try {
-      return fs.statSync(path.join(this.dir(a), ".credentials.json")).mtimeMs
+      return createHash("sha256").update(fs.readFileSync(path.join(this.dir(a), ".credentials.json"))).digest("hex")
     } catch {
       return null
     }

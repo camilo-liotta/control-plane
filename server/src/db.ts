@@ -131,7 +131,7 @@ export type StoredSessionLimit = Omit<SessionLimit, "willResume">
 /** Lo que se guarda de un login perdido de una sesión (willResume se calcula al mostrarlo). */
 export type StoredLoginLost = Omit<SessionLoginLost, "willResume"> & {
   /** El archivo de credenciales de la cuenta cuando se perdió (ver Accounts.credentialsStamp): sin un cambio ahí, el login no volvió. */
-  credStamp: number | null
+  credStamp: string | null
 }
 
 /** Un lapso sin uso de una cuenta, para el registro del AFK. */
@@ -672,7 +672,7 @@ function parseLoginLost(raw: unknown): StoredLoginLost | null {
   try {
     const l = JSON.parse(String(raw)) as Partial<StoredLoginLost>
     if (typeof l.accountId !== "string" || typeof l.since !== "number") return null
-    return { accountId: l.accountId, since: l.since, interrupted: l.interrupted === true, message: typeof l.message === "string" ? l.message : "", credStamp: typeof l.credStamp === "number" ? l.credStamp : null }
+    return { accountId: l.accountId, since: l.since, interrupted: l.interrupted === true, message: typeof l.message === "string" ? l.message : "", credStamp: typeof l.credStamp === "string" ? l.credStamp : null }
   } catch {
     return null
   }

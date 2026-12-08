@@ -241,6 +241,29 @@ describe("login perdido: reconocerlo, frenar la sesión y retomarla cuando vuelv
     }
   })
 
+  it("si alguien le escribe a mano después de loguear y el turno anda, la sesión se suelta y no recibe otro «seguí»", async () => {
+    const a = create("UNA")
+    await lose(a)
+    // El login vuelve desde una terminal y el usuario le escribe antes de que el barrido lo note.
+    fs.rmSync(path.join(dir, "fake-nologin"))
+    await sessions.send(a.id, "seguí vos", { origin: "user" })
+    await until(() => db.getSession(a.id)!.loginLost === null, "el turno que anduvo la soltó")
+    assert.equal(accounts.expiredInfo("acc"), null, "y la cuenta vuelve: un turno anduvo")
+    fs.writeFileSync(path.join(dir, ".credentials.json"), '{"terminal":9}')
+    await sleep(500)
+    assert.equal(continuations().length, 0)
+  })
+
+  it("Claude Code reescribe las credenciales (vacías) al fallar: eso no es un login nuevo", async () => {
+    const a = create("UNA")
+    await lose(a)
+    // Un fallo de renovación reescribe el archivo con lo mismo: la huella no cambia.
+    fs.writeFileSync(path.join(dir, ".credentials.json"), "{}")
+    await sleep(500)
+    assert.equal(continuations().length, 0)
+    assert.ok(accounts.expiredInfo("acc"))
+  })
+
   it("detener la sesión a mano la saca de la espera, y archivarla la limpia", async () => {
     const a = create("UNA")
     const b = create("OTRA")

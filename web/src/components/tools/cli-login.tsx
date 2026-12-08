@@ -394,7 +394,7 @@ function ClaudeLoginAction({ projectId, start, named, explain, className }: { pr
   return <AccountLogin account={account} start={start} named={named} explain={explain} className={className} />
 }
 
-function CatalogLoginAction({ need, start, className }: { need: LoginNeed; start?: () => Promise<CliJob>; className?: string }) {
+function CatalogLoginAction({ need, start, named = true, className }: { need: LoginNeed; start?: () => Promise<CliJob>; named?: boolean; className?: string }) {
   const id = need.cli
   const index = need.credential ?? 0
   const { view, shown, starting, begin, busy } = useLoginJob((v) => v.jobs.filter((j) => j.cliId === id && j.kind === "login").at(-1), start ?? (() => api.cliLogin(id, index)), `No se pudo iniciar el login de ${id}`)
@@ -431,7 +431,7 @@ function CatalogLoginAction({ need, start, className }: { need: LoginNeed; start
   return (
     <div className={cn("rounded-xl bg-muted px-3 py-2", className)} data-task-cli={id}>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-        <span className="font-medium">{cli.name}</span>
+        {named && <span className="font-medium">{cli.name}</span>}
         {credential?.label && <span className="text-muted-foreground">{credential.label}</span>}
         {credential && <CredentialState credential={credential} />}
         <span className="text-xs text-muted-foreground">
@@ -440,7 +440,7 @@ function CatalogLoginAction({ need, start, className }: { need: LoginNeed; start
         {credential?.terminalLogin ? (
           <TerminalLoginButton command={credential.terminalLogin} className="ml-auto" />
         ) : (
-          <LoginButton state={state} disabled={busy} starting={starting} className="ml-auto" label={`${verb} ${id}`} onClick={() => void begin()} />
+          <LoginButton state={state} disabled={busy} starting={starting} className="ml-auto" label={named ? `${verb} ${id}` : verb} onClick={() => void begin()} />
         )}
       </div>
       {shown && <JobPanel key={shown.id} job={shown} />}
@@ -467,7 +467,7 @@ export function LoginAction({
   need: LoginNeed
   projectId?: string | null
   start?: () => Promise<CliJob>
-  /** Solo con la cuenta de Claude Code: decir de cuál es (por defecto sí). */
+  /** Decir de qué es (la cuenta de Claude Code, el nombre del CLI y «Reautenticar gh» en el botón): por defecto sí. Con false, el lugar donde está ya lo dice. */
   named?: boolean
   /** Solo con la cuenta de Claude Code: explicar por qué se perdió el login (por defecto sí). */
   explain?: boolean
@@ -476,6 +476,6 @@ export function LoginAction({
   return need.cli === "claude" ? (
     <ClaudeLoginAction projectId={projectId} start={start} named={named} explain={explain} className={className} />
   ) : (
-    <CatalogLoginAction need={need} start={start} className={className} />
+    <CatalogLoginAction need={need} start={start} named={named} className={className} />
   )
 }

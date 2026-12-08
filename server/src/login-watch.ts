@@ -7,6 +7,7 @@ import type { Accounts } from "./accounts.ts"
 import type { SessionManager } from "./sessions.ts"
 import type { CliJob, SessionLoginLost } from "./shared/types.ts"
 import { errorMessage, now, oneLine } from "./util.ts"
+import { LimitedError } from "./limit.ts"
 
 /**
  * Cuando Claude Code pierde el login de una cuenta (la sesión de OAuth venció y no se pudo renovar, o se revocó), cada turno
@@ -28,6 +29,8 @@ import { errorMessage, now, oneLine } from "./util.ts"
 export const POLL_MS = 30_000
 /** Entre una sesión que sigue y la próxima. */
 export const CONTINUE_GAP_MS = 4_000
+/** Sin archivo de credenciales (el llavero de macOS), tras un "volvió" falso: cuánto se espera para volver a probar. */
+export const STRICT_COOLDOWN_MS = 10 * 60_000
 /** Una sesión retomada que vuelve a perder el login dentro de este tiempo dice que el "volvió" era falso. */
 export const FALSE_RESTORE_MS = 90_000
 const MAX_ATTEMPTS = 3
@@ -38,7 +41,7 @@ export const loginContinuePrompt = () =>
 
 /**
  * Arranca (o devuelve el que ya corre) el login de una cuenta de Claude Code: `<claude de la cuenta> auth login` con el entorno de
- * esa cuenta. Lo usan la ruta de Cuentas, las tareas para vos con `cli: "claude"` y los pedidos de login de las sesiones.
+ * esa cuenta. Lo usan la ruta de Cuentas y, desde el server, las tareas para vos y los pedidos de login con `cli: "claude"`.
  */
 export function startAccountLogin(clis: Clis, accounts: Accounts, a: AccountRecord): CliJob {
   return clis.loginAccount({ id: a.id, name: a.name, bin: accounts.bin(a), env: accounts.env(a) })
@@ -74,10 +77,10 @@ export class LoginWatch {
   private gapMs: number
   private timer: NodeJS.Timeout | null = null
   /** Cuentas donde un "volvió" ya falló: solo vale un login nuevo. */
-  private strict = new Set<string>()
+  private strict = new Map<string, number>()
   private restoredAt = new Map<string, number>()
   /** El archivo de credenciales de cada cuenta vencida cuando se perdió el login. */
-  private stamps = new Map<string, number | null>()
+  private stamps = new Map<string, string | null>()
   private queue: string[] = []
   private running: Promise<void> | null = null
   private polling = false
@@ -104,6 +107,11 @@ export class LoginWatch {
   start() {
     for (const rec of this.db.listLoginLostSessions()) {
       const l = rec.loginLost!
+      // Una cuenta que ya no existe no se puede reautenticar: la marca de la sesión no vale.
+      if (!this.accounts.get(l.accountId)) {
+        this.db.updateSession(rec.id, { loginLost: null })
+        continue
+      }
       this.accounts.markExpired(l.accountId, l.message, l.since)
       if (!this.stamps.has(l.accountId)) this.stamps.set(l.accountId, l.credStamp)
     }
@@ -155,7 +163,7 @@ export class LoginWatch {
     const prev = this.db.getSession(rec.id)?.loginLost ?? null
     // Un "volvió" reciente que no era cierto (pasa con un token revocado: `auth status` lo ve bien): de ahora en más, solo un login nuevo.
     const restored = this.restoredAt.get(accountId)
-    if (restored !== undefined && t - restored < FALSE_RESTORE_MS) this.strict.add(accountId)
+    if (restored !== undefined && t - restored < FALSE_RESTORE_MS) this.strict.set(accountId, t)
     this.restoredAt.delete(accountId)
     const stored: StoredLoginLost = {
       accountId,
@@ -185,6 +193,21 @@ export class LoginWatch {
     }
     this.broadcastAccount(accountId)
     this.arm()
+  }
+
+  /**
+   * Un turno terminó bien: el login anda. Esa sesión ya no está frenada (si alguien le escribió a mano después de loguear, no se le
+   * manda otro «seguí» encima) y, si la cuenta figuraba vencida, vuelve y siguen las demás.
+   */
+  onTurnOk(rec: SessionRecord, accountId: string) {
+    if (this.disposed) return
+    const own = this.db.getSession(rec.id)?.loginLost
+    if (own) this.sessions.update(rec.id, { loginLost: null })
+    this.queue = this.queue.filter((id) => id !== rec.id)
+    if (this.accounts.expiredInfo(accountId)) {
+      this.strict.delete(accountId)
+      this.restore(accountId)
+    }
   }
 
   private accountName(accountId: string): string {
@@ -224,7 +247,8 @@ export class LoginWatch {
           const stamp = this.accounts.credentialsStamp(a)
           const lostStamp = this.stamps.get(id) ?? null
           // Con archivo de credenciales: tiene que haber cambiado. Sin archivo (llavero): una prueba, salvo que ya haya fallado.
-          const back = stamp !== null ? stamp !== lostStamp : !this.strict.has(id)
+          const strictAt = this.strict.get(id)
+          const back = stamp !== null ? stamp !== lostStamp : strictAt === undefined || this.clock() - strictAt > STRICT_COOLDOWN_MS
           if (back) this.restore(id)
         } else {
           // Ya volvió pero alguna sesión no se pudo retomar (falló el envío): se vuelve a intentar.
@@ -290,6 +314,11 @@ export class LoginWatch {
     if (!rec || rec.archivedAt || !lost) return false
     // Otra vez vencida (el login se perdió de nuevo): sigue esperando.
     if (this.accounts.expiredInfo(lost.accountId)) return false
+    // Ya está trabajando (le escribieron a mano después de loguear): el fin de ese turno decide; no se le manda otro «seguí» encima.
+    if (this.sessions.statusOf(id) === "working") {
+      this.sessions.update(id, { loginLost: null })
+      return false
+    }
     const resume = lost.interrupted && this.resumeEnabled()
     if (!resume) {
       this.sessions.update(id, { loginLost: null })
@@ -312,6 +341,11 @@ export class LoginWatch {
       return true
     } catch (err) {
       if (this.cancelled.has(id) || this.db.getSession(id)?.archivedAt) return false
+      // La cuenta está sin uso: sigue esperando (lo retoma el límite de uso o el próximo barrido), sin gastar intentos.
+      if (err instanceof LimitedError) {
+        this.sessions.update(id, { loginLost: lost })
+        return false
+      }
       const n = (this.attempts.get(id) ?? 0) + 1
       this.attempts.set(id, n)
       if (n < MAX_ATTEMPTS) {

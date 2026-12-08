@@ -64,6 +64,13 @@ describe("el fin de turno trae el error de autenticación", () => {
     assert.ok(b.type === "turn_end" && b.auth === null)
   })
 
+  it("la marca del mensaje no pisa las exclusiones: clave externa, otro proceso renovando o un proveedor", () => {
+    for (const result of ["Invalid API key · Fix external API key", "Failed to refresh OAuth token: another Claude Code process is refreshing it", "Failed to authenticate. Bedrock: credentials expired"]) {
+      const a = end(turn({ error: "authentication_failed" }, { result }))
+      assert.ok(a.type === "turn_end" && a.auth === null, result)
+    }
+  })
+
   it("no hay error de autenticación en un turno que salió bien, interrumpido o por el límite de uso", () => {
     const ok = end(turn({}, { is_error: false, result: "ok" }))
     assert.ok(ok.type === "turn_end" && ok.auth === null)

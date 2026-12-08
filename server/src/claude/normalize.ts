@@ -1,7 +1,7 @@
 import path from "node:path"
 
 import type { LimitKind, SlashCommand, SubagentUsage, TimelineEvent, TokenUsage, UsageInfo } from "../shared/types.ts"
-import { parseAuthError, type AuthHit } from "./auth-text.ts"
+import { isNotALogin, parseAuthError, type AuthHit } from "./auth-text.ts"
 import { parseLimitError, type LimitHit } from "./limit-text.ts"
 import { clampJson, oneLine, truncate } from "../util.ts"
 import type { CliMessage } from "./process.ts"
@@ -483,7 +483,7 @@ export class StreamNormalizer {
     this.authFailed = false
     const auth =
       isError && !aborted && !limit
-        ? parseAuthError(errorText) ?? parseAuthError(String(msg.result ?? "")) ?? (authFlag ? { message: oneLine(String(msg.result || errorText || "authentication_failed"), 400) } : null)
+        ? parseAuthError(errorText) ?? parseAuthError(String(msg.result ?? "")) ?? (authFlag && !isNotALogin(String(msg.result ?? "") + " " + (errorText ?? "")) ? { message: oneLine(String(msg.result || errorText || "authentication_failed"), 400) } : null)
         : null
     const cost = Number(msg.total_cost_usd ?? 0)
     const tokens = turnTokens(msg.usage)

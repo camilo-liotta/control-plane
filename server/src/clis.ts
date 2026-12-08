@@ -544,6 +544,13 @@ export function which(bin: string, envPath = process.env.PATH ?? "", opts: Pick<
   return whichAll(bin, { ...opts, env: { ...process.env, PATH: envPath }, extraDirs })[0] ?? null
 }
 
+/** Saca de lo que imprime un comando lo que se le contestó (por si lo repite). */
+function hideAnswers(output: string, answers: string[]): string {
+  let out = output
+  for (const a of answers) out = out.split(a).join("•••")
+  return out
+}
+
 /** Links y códigos de un login (el de dispositivo de gh, las URLs de gcloud) para mostrarlos a mano. */
 export function loginHints(output: string): { urls: string[]; code: string | null } {
   const urls = [...new Set(output.match(/https?:\/\/[^\s"'<>)\]]+/g) ?? [])].slice(0, 4)
@@ -596,6 +603,10 @@ const JOB_MAX_MS = 15 * 60_000
 interface JobRuntime {
   job: CliJob
   child: ChildProcess | null
+  /** Lo que imprimió, tal cual (el último tramo): los tokens partidos entre dos lecturas se limpian al juntarlos. */
+  raw: string
+  /** Lo que se le contestó por la entrada (el código de un login): si el comando lo repite, no se muestra. */
+  answers: string[]
   /** Quienes esperan que termine (una tarea que se cierra sola si el login sale bien). */
   waiters: ((job: CliJob) => void)[]
 }
@@ -790,12 +801,14 @@ export class Clis {
       endedAt: null,
       accountId,
     }
-    const rt: JobRuntime = { job, child: null, waiters: [] }
+    const rt: JobRuntime = { job, child: null, raw: "", answers: [], waiters: [] }
     this.jobs.set(job.id, rt)
     const child = spawn(file, args, { stdio: ["pipe", "pipe", "pipe"], env: childEnv({ NO_COLOR: "1", ...own.env }) })
     rt.child = child
+    child.stdin?.on("error", () => {})
     const append = (d: Buffer | string) => {
-      job.output = scrubSecrets((job.output + String(d)).slice(-16_000))
+      rt.raw = (rt.raw + String(d)).slice(-16_000)
+      job.output = hideAnswers(scrubSecrets(rt.raw), rt.answers)
       Object.assign(job, loginHints(job.output))
       this.opts.onChange?.()
     }
@@ -809,7 +822,7 @@ export class Clis {
       job.status = code === 0 ? "done" : "failed"
       job.exitCode = code
       job.endedAt = now()
-      if (error) job.output += `\n${error}`
+      if (error) job.output += `\n${scrubSecrets(error)}`
       rt.child = null
       // Después de un login o una instalación el estado cambió: la próxima vista lo vuelve a consultar.
       this.cache = null
@@ -883,13 +896,22 @@ export class Clis {
   /** Algunos logins preguntan algo (Y/n, elegir una opción): la respuesta va a su entrada. */
   answer(id: string, text: string) {
     const rt = this.jobs.get(id)
-    if (!rt?.child?.stdin || rt.job.status !== "running") throw new Error("Ese proceso ya terminó")
+    if (!rt?.child?.stdin?.writable || rt.job.status !== "running") throw new Error("Ese proceso ya terminó")
+    // El código de un login no se muestra ni se guarda en lo que imprime el comando.
+    if (rt.job.cliId === "claude" && text.trim().length >= 6) rt.answers.push(text.trim())
     rt.child.stdin.write(`${text}\n`)
   }
 
   cancel(id: string) {
     const rt = this.jobs.get(id)
-    if (rt?.child && rt.job.status === "running") rt.child.kill("SIGTERM")
+    const child = rt?.child
+    if (!child || rt.job.status !== "running") return
+    child.kill("SIGTERM")
+    // Si no se va, se lo fuerza: un login colgado bloquearía el siguiente de esa cuenta.
+    const force = setTimeout(() => {
+      if (rt.child === child) child.kill("SIGKILL")
+    }, 5000)
+    force.unref?.()
   }
 
   dispose() {

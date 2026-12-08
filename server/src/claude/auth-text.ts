@@ -34,10 +34,13 @@ const PATTERNS: RegExp[] = [
 /** Un error que no se arregla iniciando sesión de nuevo, aunque diga "authenticate". */
 const NOT_A_LOGIN = [/\bfix external\b/i, /\banother claude code process\b/i, /\bfailed to refresh oauth token\b/i, /\bbedrock\b|\bvertex\b|\bfoundry\b|\bmantle\b/i, /\bcredential(?:s)? provider\b/i]
 
+/** Un texto que dice "authenticate" pero no se arregla iniciando sesión de nuevo (ver arriba). */
+export const isNotALogin = (text: string): boolean => NOT_A_LOGIN.some((re) => re.test(text))
+
 export function parseAuthError(text: string | null | undefined): AuthHit | null {
   if (!text) return null
   const t = text.trim()
-  if (!t || NOT_A_LOGIN.some((re) => re.test(t))) return null
+  if (!t || isNotALogin(t)) return null
   // Un límite de uso que casualmente menciona un 401 no es un login perdido.
   if (/\byou['’]ve (?:hit|reached) your\b/i.test(t)) return null
   if (!PATTERNS.some((re) => re.test(t))) return null

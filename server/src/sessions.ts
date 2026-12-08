@@ -999,6 +999,7 @@ export class SessionManager extends EventEmitter<{
           // Perdió el login (no es un límite de uso): la cuenta queda vencida y la sesión frenada hasta que vuelva.
           const auth = !limit && !action.ok && !action.aborted ? action.auth : null
           if (rec && auth) this.logins?.lost(rec, rt.accountId, auth)
+          else if (rec && action.ok && !local) this.logins?.onTurnOk(rec, rt.accountId)
           if (rec) {
             this.broadcastSession(id)
             this.emit("turnEnd", this.db.getSession(id) ?? rec, {
