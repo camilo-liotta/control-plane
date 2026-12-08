@@ -561,7 +561,7 @@ describe("límite de uso: reconocerlo, retener lo que se manda y retomar al reno
     assert.equal(result.resumed.length, 2)
     // Con la cuenta sin uso, a la que trabajaba no se le pide que siga ahora (gastaría un intento): queda un aviso y una marca.
     assert.ok(!inputs().some((t) => t.includes("control-plane se reinició para actualizarse y cortó tu turno")))
-    assert.ok(events(busy.id).some((e) => e.kind === "notice" && e.text.includes("espera que se renueve el uso y sigue sola")))
+    assert.ok(events(busy.id).some((e) => e.kind === "notice" && e.text.includes("espera que se renueve el uso (o vuelva el login de Claude Code) y sigue sola")))
     assert.equal(db.getSession(busy.id)!.limited?.interrupted, true, "queda marcada: si no, nadie la retomaría")
     assert.ok(sessions.isRunning(cutOne.id))
     // Las dos siguen cuando se renueve, por el límite (una vez cada una).

@@ -246,7 +246,7 @@ export class Restart {
         this.sessions.addEvent(id, {
           kind: "notice",
           level: "info",
-          text: "control-plane se reinició para actualizarse. Esta sesión espera que se renueve el uso y sigue sola cuando eso pase.",
+          text: "control-plane se reinició para actualizarse. Esta sesión espera que se renueve el uso (o vuelva el login de Claude Code) y sigue sola cuando eso pase.",
         })
       } else if (status === "working") {
         await this.sessions.send(id, CONTINUE_PROMPT, {

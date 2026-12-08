@@ -59,6 +59,8 @@ export interface LoginWatchDeps {
   broadcastAccount: (accountId: string) => void
   /** El ajuste «Retomar solas». */
   resumeEnabled: () => boolean
+  /** Después de que siguieron las sesiones cortadas: sale lo que esperaba el login (mensajes retenidos, pasos de planes, lotes). */
+  onRestored?: (accountId: string) => void
   clock?: () => number
   pollMs?: number
   gapMs?: number
@@ -72,6 +74,9 @@ export class LoginWatch {
   private accounts: Accounts
   private broadcastAccount: (accountId: string) => void
   private resumeEnabled: () => boolean
+  private onRestored: (accountId: string) => void
+  /** Cuentas cuyo login volvió y todavía no soltaron lo que esperaba (primero siguen las sesiones cortadas, después sale lo demás). */
+  private releasing: string[] = []
   private clock: () => number
   private pollMs: number
   private gapMs: number
@@ -97,6 +102,7 @@ export class LoginWatch {
     this.accounts = deps.accounts
     this.broadcastAccount = deps.broadcastAccount
     this.resumeEnabled = deps.resumeEnabled
+    this.onRestored = deps.onRestored ?? (() => {})
     this.clock = deps.clock ?? now
     this.pollMs = deps.pollMs ?? POLL_MS
     this.gapMs = deps.gapMs ?? CONTINUE_GAP_MS
@@ -283,7 +289,20 @@ export class LoginWatch {
         body: resume ? `Siguen ${resume} ${resume === 1 ? "sesión" : "sesiones"}.` : undefined,
       })
     }
+    if (!this.releasing.includes(accountId)) this.releasing.push(accountId)
     this.kick()
+  }
+
+  /** Una sesión que estaba trabajando cuando la cuenta ya figuraba vencida (por ejemplo, tras un reinicio): queda marcada para seguir cuando vuelva. */
+  adopt(sessionId: string): boolean {
+    const rec = this.db.getSession(sessionId)
+    if (!rec || rec.archivedAt || rec.loginLost) return false
+    const accountId = this.sessions.accountOf(rec)
+    const info = this.accounts.expiredInfo(accountId)
+    if (!info) return false
+    this.sessions.update(sessionId, { loginLost: { accountId, since: info.since, interrupted: true, message: info.message, credStamp: this.stamps.get(accountId) ?? null } })
+    this.arm()
+    return true
   }
 
   private enqueue(sessionId: string) {
@@ -292,18 +311,23 @@ export class LoginWatch {
 
   /** Procesa la cola de a una, con una pausa entre sesiones. */
   private kick() {
-    if (this.running || this.disposed || !this.queue.length) return
+    if (this.running || this.disposed || (!this.queue.length && !this.releasing.length)) return
     this.running = (async () => {
       while (this.queue.length && !this.disposed) {
         const id = this.queue.shift()!
         const did = await this.continueSession(id)
         if (this.queue.length && did) await sleep(this.gapMs)
       }
+      // Ya siguieron las cortadas: sale lo que esperaba (si el login se volvió a perder, queda para la próxima vez).
+      while (this.releasing.length && !this.disposed) {
+        const accountId = this.releasing.shift()!
+        if (!this.accounts.expiredInfo(accountId)) this.onRestored(accountId)
+      }
     })()
       .catch((err) => console.error(`No pude retomar lo que esperaba el login: ${errorMessage(err)}`))
       .finally(() => {
         this.running = null
-        if (this.queue.length) this.kick()
+        if (this.queue.length || this.releasing.length) this.kick()
       })
   }
 
