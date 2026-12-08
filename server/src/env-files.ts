@@ -25,6 +25,10 @@ const EXCLUDED_DIRS = new Set(["node_modules", "dist", "build", "out", ".next", 
 const ENV_NAME = /^\.env(\..+)?$/
 const TEMPLATE_NAME = /\.(example|sample|template|dist)$/i
 const O_NOFOLLOW = fs.constants.O_NOFOLLOW ?? 0
+/** Abrir un FIFO puesto a último momento no tiene que colgar un hilo del server. */
+const O_NONBLOCK = fs.constants.O_NONBLOCK ?? 0
+/** macOS y Windows no distinguen mayúsculas en el disco: ahí `a` y `A` son la misma carpeta, no un symlink. */
+const CASE_INSENSITIVE_FS = process.platform === "darwin" || process.platform === "win32"
 
 /** Un fallo con el código HTTP con el que contesta la ruta. Su mensaje nunca lleva contenido de archivos. */
 export class EnvFileError extends Error {
@@ -41,7 +45,10 @@ const hashOf = (buf: Buffer) => createHash("sha256").update(buf).digest("hex")
 
 const isExcludedDir = (name: string) => name.startsWith(".") || EXCLUDED_DIRS.has(name.toLowerCase())
 
-export const isEnvName = (name: string) => ENV_NAME.test(name)
+/** Controles, marcas de formato (RTL, ancho cero…), separadores de línea y, en Windows, `:` (flujos alternativos). */
+const BAD_CHARS = process.platform === "win32" ? /[\p{Cc}\p{Cf}\u2028\u2029:]/u : /[\p{Cc}\p{Cf}\u2028\u2029]/u
+
+export const isEnvName = (name: string) => ENV_NAME.test(name) && !BAD_CHARS.test(name)
 export const isTemplateName = (name: string) => isEnvName(name) && TEMPLATE_NAME.test(name)
 
 /** ¿`p` queda estrictamente adentro de `root`? Los dos ya pasaron por realpath. */
@@ -61,8 +68,7 @@ const parts = (rel: string) => rel.split("/")
 export function parseEnvPath(input: unknown): string[] {
   if (typeof input !== "string" || input === "") throw new EnvFileError(400, "Falta la ruta del archivo")
   if (input.length > MAX_PATH_LENGTH) throw new EnvFileError(400, "La ruta es demasiado larga")
-  // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f]/.test(input)) throw new EnvFileError(400, "La ruta no es válida")
+  if (BAD_CHARS.test(input)) throw new EnvFileError(400, "La ruta no es válida")
   if (input.includes("\\") || /^[a-zA-Z]:/.test(input) || path.isAbsolute(input) || path.posix.isAbsolute(input) || path.win32.isAbsolute(input))
     throw new EnvFileError(400, "La ruta tiene que ser relativa a la carpeta del proyecto")
   const segs = parts(input)
@@ -97,7 +103,7 @@ async function resolveDir(rootReal: string, dirs: string[]): Promise<string> {
   }
   if (dirs.length === 0) return rootReal
   if (!isInside(rootReal, real)) throw new EnvFileError(400, "La carpeta queda fuera del proyecto")
-  if (real !== given && real.toLowerCase() !== given.toLowerCase()) throw new EnvFileError(400, "La carpeta es un enlace simbólico")
+  if (real !== given && !(CASE_INSENSITIVE_FS && real.toLowerCase() === given.toLowerCase())) throw new EnvFileError(400, "La carpeta es un enlace simbólico")
   return real
 }
 
@@ -114,7 +120,7 @@ function checkRealTarget(rootReal: string, real: string) {
   if (!isInside(rootReal, real)) throw new EnvFileError(400, "El archivo queda fuera del proyecto")
   const rel = path.relative(rootReal, real).split(path.sep)
   const base = rel[rel.length - 1]
-  if (!isEnvName(base) || rel.slice(0, -1).some(isExcludedDir)) throw new EnvFileError(400, "El enlace no apunta a un .env del proyecto")
+  if (!isEnvName(base) || rel.slice(0, -1).some((d) => isExcludedDir(d) || BAD_CHARS.test(d))) throw new EnvFileError(400, "El enlace no apunta a un .env del proyecto")
 }
 
 /** Resuelve un `.env` que ya existe. Todo lo que no sea un archivo regular del proyecto se rechaza. */
@@ -132,22 +138,39 @@ async function resolveExisting(root: string, input: unknown): Promise<Resolved> 
   checkRealTarget(rootReal, real)
   const stat = await fs.promises.stat(real)
   if (!stat.isFile()) throw new EnvFileError(400, "No es un archivo")
+  // Un hardlink a un archivo de afuera se vería igual que un archivo del proyecto: no se abre.
+  if (stat.nlink > 1) throw new EnvFileError(400, "El archivo tiene enlaces duros")
   return { rel: segs.join("/"), real, stat }
 }
 
 type Opened = { buf: Buffer; stat: fs.Stats }
 
+/**
+ * Que lo que se abrió sea lo que se validó: la ruta sigue resolviendo al mismo lugar y a ese mismo
+ * archivo (dev/ino). Cierra la carrera en la que una carpeta del camino se cambia por un symlink
+ * entre la validación y el open (O_NOFOLLOW solo cuida el último tramo).
+ */
+async function sameFile(fh: fs.promises.FileHandle, expected: string) {
+  const [now, byPath, byFd] = await Promise.all([fs.promises.realpath(expected), fs.promises.lstat(expected), fh.stat()]).catch(() => {
+    throw new EnvFileError(409, "El archivo cambió de lugar mientras se abría", "changed_on_disk")
+  })
+  if (now !== expected || byPath.ino !== byFd.ino || byPath.dev !== byFd.dev)
+    throw new EnvFileError(409, "El archivo cambió de lugar mientras se abría", "changed_on_disk")
+}
+
 /** Lee un archivo ya validado, sin seguir symlinks en el último tramo y con el tope de tamaño. */
 async function readBytes(real: string): Promise<Opened> {
   let fh: fs.promises.FileHandle
   try {
-    fh = await fs.promises.open(real, fs.constants.O_RDONLY | O_NOFOLLOW)
+    fh = await fs.promises.open(real, fs.constants.O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
   } catch {
     throw new EnvFileError(404, "No se pudo abrir el archivo")
   }
   try {
     const stat = await fh.stat()
     if (!stat.isFile()) throw new EnvFileError(400, "No es un archivo")
+    if (stat.nlink > 1) throw new EnvFileError(400, "El archivo tiene enlaces duros")
+    await sameFile(fh, real)
     if (stat.size > MAX_BYTES) throw new EnvFileError(413, "El archivo es demasiado grande para abrirlo")
     const buf = Buffer.alloc(Math.min(stat.size, MAX_BYTES) + 1)
     const { bytesRead } = await fh.read(buf, 0, buf.length, 0)
@@ -224,7 +247,7 @@ export async function listEnvFiles(root: string): Promise<EnvFile[]> {
       entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
       for (const e of entries) {
         if (e.isDirectory()) {
-          if (!isExcludedDir(e.name)) next.push({ dir: path.join(dir, e.name), rel: [...rel, e.name] })
+          if (!isExcludedDir(e.name) && !BAD_CHARS.test(e.name)) next.push({ dir: path.join(dir, e.name), rel: [...rel, e.name] })
           continue
         }
         if (!isEnvName(e.name) || !(e.isFile() || e.isSymbolicLink())) continue
@@ -235,7 +258,7 @@ export async function listEnvFiles(root: string): Promise<EnvFile[]> {
           const real = e.isSymbolicLink() ? await fs.promises.realpath(file) : file
           if (e.isSymbolicLink()) checkRealTarget(rootReal, real)
           const stat = await fs.promises.stat(real)
-          if (stat.isFile()) found.push({ rel: [...rel, e.name].join("/"), real, stat })
+          if (stat.isFile() && stat.nlink === 1) found.push({ rel: [...rel, e.name].join("/"), real, stat })
         } catch {}
       }
     }
@@ -287,7 +310,6 @@ export async function writeEnvFile(root: string, input: unknown, text: unknown, 
   const data = Buffer.from(text, "utf8")
   if (data.length > MAX_BYTES) throw new EnvFileError(413, "El texto es demasiado grande")
   const resolved = await resolveExisting(root, input)
-  const rootReal = await realRoot(root)
   const current = await readBytes(resolved.real)
   if (hashOf(current.buf) !== baseHash) throw new EnvFileError(409, "El archivo cambió en el disco", "changed_on_disk")
 
@@ -297,8 +319,7 @@ export async function writeEnvFile(root: string, input: unknown, text: unknown, 
   try {
     fh = await fs.promises.open(tmp, fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL | O_NOFOLLOW, 0o600)
     // Si la carpeta cambió de lugar mientras tanto (un symlink puesto a último momento), no se escribe nada.
-    const dirNow = await fs.promises.realpath(dir)
-    if (dirNow !== rootReal && !isInside(rootReal, dirNow)) throw new EnvFileError(400, "La carpeta queda fuera del proyecto")
+    await sameFile(fh, tmp)
     await fh.writeFile(data)
     await fh.chmod(current.stat.mode & 0o7777)
     try {
@@ -307,6 +328,7 @@ export async function writeEnvFile(root: string, input: unknown, text: unknown, 
       // Sin permiso para cambiar de dueño (no somos el dueño): queda el nuestro.
     }
     await fh.sync()
+    await sameFile(fh, tmp)
     await fh.close()
     fh = null
     // Última mirada antes de reemplazar: que nadie lo haya tocado ni cambiado de lugar entre la lectura y ahora.
@@ -335,6 +357,8 @@ export async function createEnvFile(root: string, input: unknown, from?: unknown
     const t = parseEnvPath(from)
     if (!isTemplateName(t[t.length - 1])) throw new EnvFileError(400, "Solo se copia desde una plantilla (.env.example, .env.sample, .env.template, .env.dist)")
     const source = await contentOf(root, from)
+    // También el destino real: un `.env.example` que en verdad es un `.env.production` no es una plantilla.
+    if (!isTemplateName(path.basename(source.resolved.real))) throw new EnvFileError(400, "El enlace no apunta a una plantilla")
     seed = Buffer.from(source.content.text, "utf8")
   }
   const rootReal = await realRoot(root)
@@ -348,6 +372,14 @@ export async function createEnvFile(root: string, input: unknown, from?: unknown
     throw new EnvFileError(400, "No se pudo crear el archivo")
   }
   try {
+    // Si una carpeta del camino cambió de lugar justo ahora, el archivo creado puede haber caído afuera: se deshace.
+    try {
+      await sameFile(fh, file)
+    } catch (err) {
+      const [byPath, byFd] = await Promise.all([fs.promises.lstat(file), fh.stat()]).catch(() => [null, null] as const)
+      if (byPath && byFd && byPath.ino === byFd.ino && byPath.dev === byFd.dev) await fs.promises.unlink(file).catch(() => {})
+      throw err
+    }
     if (seed.length) await fh.writeFile(seed)
     await fh.chmod(0o600)
     await fh.sync()

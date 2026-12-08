@@ -73,6 +73,10 @@ describe("env-files: validación de rutas", () => {
     ["carpeta con punto", ".hidden/.env"],
     [".git", ".git/.env"],
     ["demasiado profunda", "a/b/c/d/e/.env"],
+    ["con marca de dirección RTL", ".env.\u202etxt"],
+    ["con carácter de control C1", ".env.\u0085x"],
+    ["con ancho cero", ".env.\u200bx"],
+    ["con separador de línea", ".env.\u2028x"],
     ["demasiado larga", "a/".repeat(600) + ".env"],
   ] as const) {
     it(`rechaza: ${name}`, () => {
@@ -163,6 +167,57 @@ describe("env-files: lectura y symlinks", { skip: isWin && "symlinks en Windows 
     assert.equal(fs.readFileSync(path.join(root, ".env.raro"), "utf8"), raw + "\r\nC=3")
     assert.equal(r2.text, raw + "\r\nC=3")
     fs.rmSync(path.join(root, ".env.raro"))
+  })
+})
+
+describe("env-files: enlaces duros, mayúsculas y plantillas disfrazadas", { skip: isWin }, () => {
+  it("un hardlink a un archivo de afuera no se lee, ni se lista, ni se pisa", async () => {
+    fs.linkSync(path.join(outside, "config.json"), path.join(root, ".env.hardlink"))
+    await fails(() => readEnvFile(root, ".env.hardlink"), 400)
+    await fails(() => writeEnvFile(root, ".env.hardlink", "X=1", "00"), 400)
+    assert.ok(!(await listEnvFiles(root)).some((f) => f.path === ".env.hardlink"))
+    fs.rmSync(path.join(root, ".env.hardlink"))
+  })
+
+  it("una carpeta symlink que solo cambia mayúsculas no pasa por carpeta real (en Linux)", { skip: process.platform !== "linux" }, async () => {
+    w("Cfgdir/.env", "A=1\n")
+    fs.symlinkSync("Cfgdir", path.join(root, "cfgdir"))
+    await fails(() => readEnvFile(root, "cfgdir/.env"), 400)
+    assert.equal((await readEnvFile(root, "Cfgdir/.env")).text, "A=1\n")
+    fs.rmSync(path.join(root, "cfgdir"))
+    fs.rmSync(path.join(root, "Cfgdir"), { recursive: true })
+  })
+
+  it("una plantilla que es un symlink a un .env que no es plantilla no se copia", async () => {
+    w(".env.produccion2", "DB_PASS=hunter2\n")
+    fs.symlinkSync(".env.produccion2", path.join(root, ".env.template"))
+    await fails(() => createEnvFile(root, ".env.copiado", ".env.template"), 400)
+    assert.equal(fs.existsSync(path.join(root, ".env.copiado")), false)
+    fs.rmSync(path.join(root, ".env.template"))
+    fs.rmSync(path.join(root, ".env.produccion2"))
+  })
+
+  it("los nombres con caracteres raros ni se listan", async () => {
+    w(".env.\u202etxt", "A=1\n")
+    w(".env.\nx", "A=1\n")
+    w("raro\u200b/.env", "A=1\n")
+    const paths = (await listEnvFiles(root)).map((f) => f.path)
+    assert.ok(!paths.some((p) => /[\u202e\n\u200b]/.test(p)), paths.join(","))
+    fs.rmSync(path.join(root, ".env.\u202etxt"))
+    fs.rmSync(path.join(root, ".env.\nx"))
+    fs.rmSync(path.join(root, "raro\u200b"), { recursive: true })
+  })
+
+  it("no abre un FIFO que apareció en el lugar del .env", async () => {
+    try {
+      const { execFileSync } = await import("node:child_process")
+      execFileSync("mkfifo", [path.join(root, ".env.fifo")])
+    } catch {
+      return
+    }
+    await fails(() => readEnvFile(root, ".env.fifo"), 400)
+    assert.ok(!(await listEnvFiles(root)).some((f) => f.path === ".env.fifo"))
+    fs.rmSync(path.join(root, ".env.fifo"))
   })
 })
 
