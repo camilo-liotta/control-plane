@@ -15,6 +15,7 @@ import { TonePill } from "@/components/status"
 import { PermissionCard, QuestionCard } from "@/components/timeline/interactive-cards"
 import { Markdown } from "@/components/timeline/markdown"
 import { SubagentCard, SubagentContext, subagentMap } from "@/components/timeline/subagents"
+import { SecretRequestCall } from "@/components/timeline/secret-request-card"
 import { OutgoingMessage, TodoCard, ToolRow, type ToolCall } from "@/components/timeline/tool-card"
 import { WorkingIndicator } from "@/components/timeline/working-indicator"
 import { Button } from "@/components/ui/button"
@@ -361,6 +362,8 @@ function ToolItem({ call, root, live }: { call: ToolCall; root?: string; live: b
       return <ProposalCall call={call} root={root} live={live} />
     case "mcp__control-plane__request_login":
       return <LoginRequestCall call={call} root={root} live={live} />
+    case "mcp__control-plane__request_secrets":
+      return <SecretRequestCall call={call} root={root} live={live} />
     case MESSAGE_TOOL:
       return <OutgoingProjectMessage call={call} />
     case "Agent":
@@ -641,6 +644,7 @@ const CARD_TOOLS = new Set([
   "mcp__control-plane__propose_session",
   "mcp__control-plane__propose_plan",
   "mcp__control-plane__request_login",
+  "mcp__control-plane__request_secrets",
   MESSAGE_TOOL,
   "Agent",
   "Task",

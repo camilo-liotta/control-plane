@@ -29,6 +29,14 @@
     result({})
     continue
   }
+  // "SECRETOS": pide valores por request_secrets (la tarjeta de la web); el resultado trae el id del pedido, como los d_… de las propuestas.
+  if (text.startsWith("SECRETOS")) {
+    const input = { title: "Cargar las claves de Stripe", why: "Para cobrar en producción. Las creás en https://dashboard.stripe.com/apikeys", fields: [{ key: "STRIPE_SECRET_KEY", label: "Clave secreta de Stripe", hint: "Empieza con sk_live_. Está en https://dashboard.stripe.com/apikeys", pattern: "sk_(live|test)_[A-Za-z0-9]+", targets: [{ kind: "env", path: "server/.env", key: null, base: "project" }, { kind: "command", command: "gcloud secrets versions add stripe-key --data-file=-", input: "stdin", cwd: "project" }] }, { key: "WEBHOOK_SIGNING_SECRET", label: null, hint: null, generate: true, targets: [{ kind: "env", path: ".env", key: null, base: "project" }] }] }
+    toolCall("mcp__control-plane__request_secrets", input, "Pedido sr_demo1 creado. Te lo muestro en el chat; los valores no pasan por la conversación.")
+    say("Te pedí las claves en una tarjeta.")
+    result({})
+    continue
+  }
   if (text.startsWith("MUERE")) { process.stderr.write("Error: API Error: 529 Overloaded\n"); process.exit(3) }
   if (text.startsWith("PERMISO")) {
     out({ type: "control_request", request_id: "p-" + Math.random().toString(36).slice(2), request: { subtype: "can_use_tool", tool_name: "Bash", tool_use_id: "toolu_p1", input: { command: "npm run db:migrate -- --env staging", description: "Correr las migraciones en staging" } } })
