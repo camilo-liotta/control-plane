@@ -121,8 +121,10 @@ try {
   const plan = await tool(orq.id, "propose_plan", {
     session: "W-API", title: "Plan con login", steps: [{ title: "Paso 1", prompt: "Abrí el PR con gh", model: "sonnet", effort: "medium" }, { title: "Paso 2", prompt: "Mergealo", model: "sonnet", effort: "medium" }], needsLogin: [{ cli: "gh" }],
   })
+  // Un CLI que no está instalado: la propuesta queda frenada y lo dice (no hay a qué loguearse todavía)
+  const dNoInst = /d_\w+/.exec(await tool(orq.id, "propose_prompt", { session: "W-API", title: "Desplegar con gcloud", prompt: "Desplegá con gcloud", model: "sonnet", effort: "medium", needsLogin: [{ cli: "gcloud" }] }))?.[0]
   const dPlan = /d_\w+/.exec(plan)?.[0]
-  await until("las propuestas listas", async () => (await snap()).drafts.filter((d) => d.state === "ready").length >= (dPlan ? 3 : 2), 30000)
+  await until("las propuestas listas", async () => (await snap()).drafts.filter((d) => d.state === "ready").length >= (dPlan ? 4 : 3), 30000)
   console.log("pedido", lr, "· propuestas", dSend, dWait, dPlan ?? "(sin plan)")
 
   // `setup`: solo deja los datos (pedido pendiente y propuestas frenadas) y el server levantado, para mirarlo a mano o en WebKitGTK.
@@ -153,6 +155,9 @@ try {
       await t.ev(`document.querySelector('[data-draft-id="${dWait}"]').scrollIntoView({ block: "center" }); 1`)
       await sleep(300)
       await t.shot(`${SHOTS}/${tag}-3-propuesta-frenada.png`)
+      if (dNoInst) {
+        check(`${tag}: un CLI sin instalar se dice en la marca`, await t.ev(`/no instalado/i.test(document.querySelector('[data-draft-id="${dNoInst}"] [data-draft-blocked]')?.textContent ?? "")`))
+      }
       if (dPlan) {
         check(`${tag}: el plan frenado dice qué falta y no se puede enviar`, await t.ev(`(() => { const a = document.querySelector('[data-draft-id="${dPlan}"]'); const b = [...a.querySelectorAll("button")].find(x => /^Enviar plan/.test(x.textContent.trim())); return !!a.querySelector("[data-draft-blocked]") && b && b.disabled })()`))
         await t.ev(`document.querySelector('[data-draft-id="${dPlan}"]').scrollIntoView({ block: "center" }); 1`)
