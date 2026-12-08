@@ -76,6 +76,10 @@ export class Logins implements LoginHook {
   private ticking = false
   private off: () => void
   private disposed = false
+  /** Cuándo arrancó esto: una tarea de antes se da por vista aunque no hayamos visto el login caído. */
+  private startedAt = now()
+  /** Tareas de login que vimos con el login sin hacer: solo esas se cierran solas al quedar en ok (no una creada con el login ya hecho). */
+  private seenPending = new Set<string>()
 
   constructor(deps: LoginsDeps) {
     this.deps = deps
@@ -318,7 +322,9 @@ export class Logins implements LoginHook {
     }
     for (const t of tasks.list().filter((x) => x.status === "open" && x.cli)) {
       const e = this.states.get(this.keyOf(t.projectId, { cli: t.cli!.id, credential: t.cli!.credential }))
-      if (e?.state === "ok" && e.at >= t.createdAt) tasks.closeLogin(t.id)
+      if (!e) continue
+      if (e.state !== "ok") this.seenPending.add(t.id)
+      else if (e.at >= t.createdAt && (this.seenPending.has(t.id) || t.createdAt < this.startedAt)) tasks.closeLogin(t.id)
     }
     if (changed.size) {
       const projects = new Set(
@@ -342,14 +348,22 @@ export class Logins implements LoginHook {
       if (!out.has(key)) out.set(key, { projectId, need })
     }
     for (const d of db.listDrafts({ states: ["staged", "ready"] })) for (const b of d.blockedBy) add(d.projectId, { cli: b.cli, credential: b.credential })
-    for (const r of db.listLoginRequests().filter((x) => x.status === "pending")) add(r.projectId, r.need)
+    for (const r of db.listLoginRequests().filter((x) => x.status === "pending")) {
+      const s = db.getSession(r.sessionId)
+      if (s && !s.archivedAt) add(r.projectId, r.need)
+    }
     for (const t of tasks.list().filter((x) => x.status === "open" && x.cli)) add(t.projectId, { cli: t.cli!.id, credential: t.cli!.credential })
     return out
   }
 
   /** Prende el sondeo si hay algo esperando (y no estaba prendido). Se apaga solo cuando no queda nada. */
   poke() {
-    if (this.timer || this.disposed) return
+    if (this.disposed) return
+    if (this.timer) {
+      // Ya sondeando: lo que se suma y nunca se consultó se mira enseguida, sin esperar al próximo ciclo.
+      for (const [key, w] of this.watched()) if (!this.states.has(key) && !this.inflight.has(key)) void this.check(w.projectId, w.need).catch(() => {})
+      return
+    }
     if (!this.watched().size) return
     this.timer = setInterval(() => void this.tick(), this.deps.pollMs ?? POLL_MS)
     this.timer.unref?.()

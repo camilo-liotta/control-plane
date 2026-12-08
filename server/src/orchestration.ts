@@ -128,6 +128,8 @@ export class Orchestration {
   readonly plans: Plans
   /** Los logins que frenan propuestas (lo pone Logins). */
   private logins: LoginHook | null = null
+  /** Propuestas que el AFK ya intentó mandar: si fallaron, quedan para el usuario y no se reintentan solas. */
+  private autoTried = new Set<string>()
 
   constructor(db: Db, hub: Hub, sessions: SessionManager, accounts: Accounts | null = null) {
     this.db = db
@@ -203,7 +205,9 @@ export class Orchestration {
     for (const d of open) this.broadcastDraft(d.id)
     const afk = this.db.getProject(projectId)?.afk
     if (!afk) return
-    for (const d of open) if (d.state === "ready" && !d.hold && !d.blockedBy.length) void this.sendAuto(d)
+    // Solo las que se liberaron con el AFK prendido (las que ya estaban listas antes las aprueba el usuario) y que el AFK
+    // todavía no intentó mandar (si falló una vez, queda para el usuario aunque el login vaya y venga).
+    for (const d of open) if (d.state === "ready" && !d.hold && !d.blockedBy.length && d.updatedAt >= afk.since && !this.autoTried.has(d.id)) void this.sendAuto(d)
   }
 
   private broadcastReport(id: string) {
@@ -683,6 +687,7 @@ export class Orchestration {
       // Las frenadas por un login esperan: cuando se liberan salen solas (ver loginsChanged).
       const eligible = afk && readMessages === 0 ? staged.filter((d) => !d.hold) : []
       const auto = eligible.filter((d) => !d.blockedBy.length)
+      const heldByLogin = eligible.filter((d) => d.blockedBy.length)
       const waiting = staged.length - eligible.length
       const orch = this.orchestratorOf(projectId)
       if (waiting) {
@@ -703,6 +708,18 @@ export class Orchestration {
           ...(orch ? { sessionId: orch.id, open: "proposals" as const } : {}),
         })
       }
+      if (heldByLogin.length) {
+        const names = [...new Set(heldByLogin.flatMap((d) => d.blockedBy.map((b) => b.name)))].join(", ")
+        this.hub.broadcast({
+          type: "toast",
+          level: "info",
+          event: "proposals",
+          title: `${heldByLogin.length === 1 ? "Una propuesta espera" : `${heldByLogin.length} propuestas esperan`} que te loguees`,
+          body: `Falta loguear ${names}: salen solas apenas quedes logueado.`,
+          projectId,
+          ...(orch ? { sessionId: orch.id, open: "proposals" as const } : {}),
+        })
+      }
       for (const d of auto) void this.sendAuto(d)
     }
   }
@@ -712,9 +729,12 @@ export class Orchestration {
     // Frenada por un login: no sale sola; se libera cuando el login queda en ok (ver loginsChanged).
     const fresh = this.db.getDraft(d.id)
     if (!fresh || fresh.state !== "ready" || fresh.blockedBy.length) return
+    this.autoTried.add(d.id)
     try {
       await this.sendDraft(d.id, {}, true)
     } catch (err) {
+      // Otro la mandó mientras tanto (el usuario) o el login se venció justo ahora: no es un fallo del envío.
+      if (err instanceof LoginBlockedError || (this.db.getDraft(d.id)?.state ?? "sent") !== "ready") return
       const orch = this.orchestratorOf(d.projectId)
       this.hub.broadcast({
         type: "toast",

@@ -323,6 +323,8 @@ export class UserTasks {
       const fresh = this.deps.db.getTask(id)
       if (!fresh || fresh.status !== "open") return
       const after = end.status === "done" ? await clis.credential(cli.id, cli.credential, true).catch(() => null) : null
+      // Mientras se consultaba, el sondeo de logins pudo cerrarla.
+      if (this.deps.db.getTask(id)?.status !== "open") return
       if (end.status === "done" && (!after?.credential || after.credential.state === "ok")) {
         this.update(id, { status: "done", note: CLI_DONE_NOTE }, "user", { notify: true })
         this.deps.hub.broadcast({ type: "toast", level: "success", event: "task", title: "Tarea hecha", body: `${task.title}: ${CLI_DONE_NOTE.toLowerCase()}.`, projectId: task.projectId })

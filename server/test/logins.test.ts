@@ -340,8 +340,9 @@ describe("logins: pedidos desde el chat y propuestas frenadas", () => {
       assert.equal(db.getDraft(freeId)!.sentBy, "afk")
       assert.equal(db.getDraft(blocked)!.state, "ready")
       assert.equal(db.getDraft(blocked)!.sentBy, null)
-      // No avisa de "esperando tu aprobación": no es eso lo que la frena.
-      assert.equal(hub.messages.filter((m) => m.type === "toast" && m.event === "proposals").length, 0)
+      // No avisa de "esperando tu aprobación": lo que la frena es el login.
+      const toasts = hub.messages.filter((m) => m.type === "toast" && m.event === "proposals")
+      assert.deepEqual(toasts.map((t) => (t as { title: string }).title), ["Una propuesta espera que te loguees"])
       // Se loguea: no hace falta que la orquestadora termine otro turno.
       const before = sessions.sent.length
       state.ghx = "ok"
@@ -351,6 +352,46 @@ describe("logins: pedidos desde el chat y propuestas frenadas", () => {
       assert.deepEqual([d.state, d.sentBy, d.blockedBy], ["sent", "afk", []])
       assert.equal(sessions.sent.length, before + 1)
       assert.ok(sessions.sent.at(-1)!.text.startsWith(AFK_HEADER))
+    })
+
+    it("en AFK avisa que esperan un login (no que esperan tu aprobación)", async () => {
+      setAfk()
+      await propose([{ cli: "ghx" }])
+      orch.closeReview(projectId)
+      const toasts = hub.messages.filter((m) => m.type === "toast" && m.event === "proposals")
+      assert.equal(toasts.length, 1)
+      assert.match((toasts[0] as { title: string }).title, /espera que te loguees/)
+    })
+
+    it("una que ya estaba lista antes de prender el AFK no sale sola al loguearse: la aprueba el usuario", async () => {
+      const id = await propose([{ cli: "ghx" }])
+      orch.closeReview(projectId)
+      await sleep(5)
+      setAfk()
+      state.ghx = "ok"
+      await logins.check(projectId, { cli: "ghx", credential: 0 })
+      await flush()
+      assert.equal(db.getDraft(id)!.state, "ready")
+    })
+
+    it("si el AFK ya intentó mandarla y falló, no la reintenta cada vez que el login va y viene", async () => {
+      setAfk()
+      const id = await propose([{ cli: "ghx" }])
+      orch.closeReview(projectId)
+      sessions.send = async () => {
+        throw new Error("sin sesión")
+      }
+      state.ghx = "ok"
+      await logins.check(projectId, { cli: "ghx", credential: 0 })
+      await until(() => hub.messages.some((m) => m.type === "toast" && /No se pudo enviar sola/.test(m.title)), "avisa que no pudo")
+      assert.equal(db.getDraft(id)!.state, "ready")
+      const toasts = () => hub.messages.filter((m) => m.type === "toast" && /No se pudo enviar sola/.test(m.title)).length
+      state.ghx = "unknown"
+      await logins.check(projectId, { cli: "ghx", credential: 0 })
+      state.ghx = "ok"
+      await logins.check(projectId, { cli: "ghx", credential: 0 })
+      await flush()
+      assert.equal(toasts(), 1)
     })
 
     it("en AFK una con hold no sale sola cuando se libera", async () => {
@@ -497,6 +538,21 @@ describe("logins: pedidos desde el chat y propuestas frenadas", () => {
       claude = "ok"
       await logins.check(projectId, { cli: "claude", credential: 0 })
       assert.equal(tasks.get(cl.id)!.status, "done")
+    })
+
+    it("una tarea creada con el login ya hecho no se cierra sola como si el usuario hubiera hecho algo", async () => {
+      state.ghx = "ok"
+      const t = tasks.create(projectId, { title: "Loguearte en gh con la cuenta de la org", steps: ["x"], cli: { id: "ghx" }, blocking: true }, w).task
+      await flush()
+      await logins.check(projectId, { cli: "ghx", credential: 0 })
+      assert.equal(tasks.get(t.id)!.status, "open")
+      assert.equal(sessions.toWorker(w.id).length, 0)
+      // Si después se pierde el login y vuelve, ahí sí.
+      state.ghx = "expired"
+      await logins.check(projectId, { cli: "ghx", credential: 0 })
+      state.ghx = "ok"
+      await logins.check(projectId, { cli: "ghx", credential: 0 })
+      assert.equal(tasks.get(t.id)!.status, "done")
     })
 
     it("al terminar un job de login se vuelve a mirar enseguida lo que esperaba", async () => {
