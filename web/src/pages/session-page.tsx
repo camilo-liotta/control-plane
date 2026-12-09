@@ -169,25 +169,54 @@ export function SessionPage({ projectId, sessionId }: { projectId: string; sessi
     }
   }, [pendingReveal, sessionId, events, setUi])
 
-  // Llegaste con «Cargar» (tareas flotantes o Bandeja): baja hasta la tarjeta del pedido de datos y la resalta. Si todavía no
-  // está dibujada (los mensajes cargan), la sigue buscando un rato.
+  // Llegaste a una tarjeta del chat (una referencia `cp:`, o «Cargar» de un pedido de datos): baja hasta ella y, cuando el scroll frena,
+  // la resalta. Si es vieja y no está cargada, va trayendo historia hasta encontrarla; si no aparece, lo dice (nunca un clic mudo).
+  const cardKind = pendingReveal?.kind
+  const cardItem = pendingReveal?.item
+  const loaded = events !== undefined
   useEffect(() => {
-    if (pendingReveal?.kind !== "secret" || pendingReveal.id !== sessionId || !events) return
-    const target = `secret-request-${pendingReveal.item}`
-    let raf = 0
-    let tries = 0
-    const look = () => {
-      const el = document.getElementById(target)
-      if (el) {
-        stick.current = false
-        reveal(el)
-        setUi({ reveal: null })
-      } else if (++tries < 40) raf = requestAnimationFrame(look)
-      else setUi({ reveal: null })
+    if (!cardItem || pendingReveal?.id !== sessionId || !loaded || (cardKind !== "draft" && cardKind !== "login" && cardKind !== "secret")) return
+    const selector = cardKind === "draft" ? `[data-draft-id="${CSS.escape(cardItem)}"]` : cardKind === "login" ? `[data-login-request-id="${CSS.escape(cardItem)}"]` : `#${CSS.escape(`secret-request-${cardItem}`)}`
+    let cancelled = false
+    const frames = (n: number) =>
+      new Promise<void>((resolve) => {
+        const step = (i: number) => (i <= 0 ? resolve() : requestAnimationFrame(() => step(i - 1)))
+        step(n)
+      })
+    void (async () => {
+      for (let round = 0; round < 40 && !cancelled; round++) {
+        await frames(2)
+        if (cancelled) return
+        // La última tarjeta de ese pedido (la propuesta se muestra de nuevo al actualizarla): la que tiene el estado de ahora.
+        const cards = [...(content.current?.querySelectorAll<HTMLElement>(selector) ?? [])].filter((el) => !el.hidden)
+        const el = cards.at(-1)
+        if (el) {
+          stick.current = false
+          reveal(el)
+          setUi({ reveal: null })
+          return
+        }
+        if (!useStore.getState().hasMore[sessionId]) break
+        try {
+          stick.current = false
+          await loadOlder(sessionId)
+        } catch {
+          break
+        }
+      }
+      if (cancelled) return
+      setUi({ reveal: null })
+      const draft = cardKind === "draft" ? useStore.getState().drafts[cardItem] : undefined
+      if (draft && (draft.state === "ready" || draft.state === "staged")) {
+        setUi({ inbox: true })
+        toast.message("No encontré la tarjeta en el chat: la abrí en la Bandeja")
+      } else toast.message("No encontré esa tarjeta en el chat")
+    })()
+    return () => {
+      cancelled = true
     }
-    raf = requestAnimationFrame(look)
-    return () => cancelAnimationFrame(raf)
-  }, [pendingReveal, sessionId, events, setUi])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingReveal, sessionId, loaded])
 
   // La hoja del panel (z-50) taparía la ventana de la salida (z-40): al abrir una salida desde el panel, la hoja se cierra.
   const outputOpen = useBackgroundOutput((s) => s.target !== null)

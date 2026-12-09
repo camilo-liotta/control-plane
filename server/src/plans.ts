@@ -2,6 +2,7 @@ import { AFK_HEADER } from "./afk.ts"
 import type { Db, SessionRecord } from "./db.ts"
 import { normalizeSubagents, type Orchestration } from "./orchestration.ts"
 import { withSubagents } from "./prompts.ts"
+import { refLink } from "./shared/refs.ts"
 import { LimitedError } from "./limit.ts"
 import type { SessionManager, TurnEndInfo } from "./sessions.ts"
 import type { Draft, LoginNeed, PlanStep, PlanStepState, ReportStatus, SessionStatus } from "./shared/types.ts"
@@ -366,7 +367,7 @@ export class Plans {
     }
     this.o.noteDecision(
       d.projectId,
-      `${auto ? "Se envió automáticamente" : edited ? "Aprobó con cambios" : "Aprobó"} el plan ${d.id} → ${target.name}: "${title}" (${steps.length} pasos)${edited ? `. Pasos:\n${this.describe({ ...d, steps, planState: null })}` : ""}`
+      `${auto ? "Se envió automáticamente" : edited ? "Aprobó con cambios" : "Aprobó"} el plan ${refLink(d.id, title)} → ${target.name} (${steps.length} pasos)${edited ? `. Pasos:\n${this.describe({ ...d, steps, planState: null })}` : ""}`
     )
   }
 
@@ -387,7 +388,7 @@ export class Plans {
     this.db.updateDraft(plan.id, { steps, title, planState: "running", currentStep: kept.length, planNote: null, updatedAt: now() })
     this.o.noteDecision(
       plan.projectId,
-      `${auto ? "Se envió automáticamente" : edited ? "Aprobó con cambios" : "Aprobó"} el cambio ${rev.id} del plan ${plan.id}: sigue desde el paso ${kept.length + 1} de ${steps.length}`
+      `${auto ? "Se envió automáticamente" : edited ? "Aprobó con cambios" : "Aprobó"} el cambio ${refLink(rev.id, rev.title)} del plan ${refLink(plan.id, plan.title)}: sigue desde el paso ${kept.length + 1} de ${steps.length}`
     )
     this.o.broadcastDraft(rev.id)
     this.o.broadcastDraft(plan.id)
@@ -526,7 +527,7 @@ export class Plans {
     const worker = d.targetSessionId ? this.db.getSession(d.targetSessionId) : null
     if (!worker) return
     // El id va en el detalle (la orquestadora lo lee ahí); el resumen es lo que ve el usuario en los avisos.
-    const details = `Plan ${d.id}.\n\n` + d.steps
+    const details = `Plan ${refLink(d.id, d.title)}.\n\n` + d.steps
       .map((s, i) => `### Paso ${i + 1}: ${s.title}${s.model ? ` (${s.model}${s.effort ? `, ${s.effort}` : ""})` : ""}\n${s.summary ?? "(sin resumen)"}${s.details ? `\n\n${s.details}` : ""}`)
       .join("\n\n")
     this.o.enqueueReport(worker, {
@@ -561,7 +562,7 @@ export class Plans {
       // Sin el id (va en el detalle): el resumen sale en los avisos y en la tarjeta de la sesión.
       summary: `«${d.title}» en pausa en el paso ${i + 1} de ${d.steps.length} («${step?.title ?? "?"}»). ${note}${step?.summary && step.summary !== note ? `\n${step.summary}` : ""}`,
       details: [
-        `Plan ${d.id}.`,
+        `Plan ${refLink(d.id, d.title)}.`,
         step?.details ?? null,
         `## Estado del plan\n${this.describe(this.db.getDraft(d.id)!)}`,
         remaining.length ? `Faltan ${remaining.length} ${remaining.length === 1 ? "paso" : "pasos"} después de este.` : "Era el último paso.",
@@ -695,7 +696,7 @@ export class Plans {
     const d = this.requirePlan(planId)
     if (d.planState !== "running") throw new Error("El plan no está en curso")
     this.pause(d.id, "Lo pausaste.", null)
-    this.o.noteDecision(d.projectId, `Pausó el plan ${d.id} «${d.title}» en el paso ${(d.currentStep ?? 0) + 1}`)
+    this.o.noteDecision(d.projectId, `Pausó el plan ${refLink(d.id, d.title)} en el paso ${(d.currentStep ?? 0) + 1}`)
     return this.db.getDraft(d.id)!
   }
 
@@ -717,7 +718,7 @@ export class Plans {
     }
     this.db.updateDraft(d.id, { planState: "running", planNote: null, updatedAt: now() })
     this.o.broadcastDraft(d.id)
-    this.o.noteDecision(d.projectId, `${by === "user" ? "Reanudó" : "Reanudaste"} el plan ${d.id} «${d.title}»`)
+    this.o.noteDecision(d.projectId, `${by === "user" ? "Reanudó" : "Reanudaste"} el plan ${refLink(d.id, d.title)}`)
     // Lo pausaste mientras el paso corría y la sesión sigue con él (o ya reportó en este turno): espera su
     // reporte. Si la sesión ya no está con él (la interrumpiste), por defecto se repite.
     const stillOnIt = step?.state === "running" && (this.busy(d.targetSessionId ?? "") || this.reported.has(d.id))
@@ -758,7 +759,7 @@ export class Plans {
     const worker = d.targetSessionId ? this.db.getSession(d.targetSessionId) : null
     if (reported?.summary && worker && (reported.state === "done" || reported.state === "blocked" || reported.state === "partial"))
       this.o.enqueueReport(worker, { status: reported.state, summary: reported.summary, details: reported.details, taskTitle: `${d.title} · ${reported.title}` })
-    if (by === "user") this.o.noteDecision(d.projectId, `Canceló el plan ${d.id} «${d.title}»`)
+    if (by === "user") this.o.noteDecision(d.projectId, `Canceló el plan ${refLink(d.id, d.title)}`)
     return this.db.getDraft(d.id)!
   }
 
@@ -778,7 +779,7 @@ export class Plans {
       patch.currentStep = Math.min(d.currentStep ?? 0, kept.length)
     }
     this.db.updateDraft(d.id, patch)
-    this.o.noteDecision(d.projectId, `Cambió los pasos del plan pausado ${d.id} «${d.title}»:\n${this.describe(this.db.getDraft(d.id)!)}`)
+    this.o.noteDecision(d.projectId, `Cambió los pasos del plan pausado ${refLink(d.id, d.title)}:\n${this.describe(this.db.getDraft(d.id)!)}`)
     this.o.broadcastDraft(d.id)
     return this.db.getDraft(d.id)!
   }

@@ -1,4 +1,5 @@
 import type { ProjectRecord, SessionRecord } from "./db.ts"
+import { refLink } from "./shared/refs.ts"
 import type { Draft, SubagentSpec } from "./shared/types.ts"
 
 /**
@@ -9,6 +10,10 @@ import type { Draft, SubagentSpec } from "./shared/types.ts"
 /** Cómo pasarle comandos al usuario: el dashboard los lleva a su terminal con un clic. */
 export const COMMANDS_NOTE =
   "- Cuando le des al usuario un comando para correr (en un bloque ```bash o entre `backticks` en los pasos de una tarea), el dashboard lo lleva a su terminal con un clic, sin Enter. Si tiene un valor que tiene que poner él (un id de proyecto, un nombre, una ruta), marcalo con {{NOMBRE: qué es}} o {{NOMBRE: qué es = valor sugerido}}: NOMBRE en mayúsculas, sin comillas alrededor del marcador (el dashboard le pide el valor y lo cita al armar el comando). Ej.: `gcloud config set project {{PROYECTO_GCP: el id de tu proyecto de GCP}}`."
+
+/** Cómo nombrarle al usuario una propuesta, un plan, una tarea o un pedido: como link con su título, no con el id (ver shared/refs.ts). */
+export const REFS_NOTE =
+  "- Cuando le nombres al usuario una propuesta, un plan, una tarea o un pedido de login o de datos, nunca le des el id solo: escribilo como link con su título, `[título](cp:<id>)` (por ejemplo `[Probar la transparencia en la Mac](cp:t_yxURNfhH)`). La web lo muestra con su título al día y lo lleva ahí con un clic. Dentro de una herramienta o de un bloque de código, el id va como siempre."
 
 export function workerProtocol(
   project: ProjectRecord,
@@ -44,6 +49,7 @@ ${self.worktree ? "" : "- Cuidá el checkout compartido: no cambies de rama (git
 - Si levantás un entorno local o de staging y creás credenciales de prueba (un usuario, un admin, un inquilino), dejalas con add_credential (y la URL con set_environment) en lugar de escribirlas en el chat. Antes mirá list_environments: puede que ya existan. Nunca guardes credenciales de producción.
 - Si armás algo que se levanta localmente (un backend, un frontend, un worker), registralo con register_app, con su salud (URL o puerto), así el usuario lo levanta y lo baja con un botón. Si necesitás una app arriba para probar algo, usá list_apps y start_app.
 ${COMMANDS_NOTE}
+${REFS_NOTE}
 - Si el prompt dice que el usuario está AFK (away from keyboard), no uses AskUserQuestion: nadie te va a contestar. Tomá la decisión razonable y explicala en tu report_result, o reportá blocked si de verdad no podés seguir.
 - Si un mensaje empieza con «[control-plane] control-plane se actualizó…», cambiaron tus herramientas o tu protocolo: volvé a cargar con ToolSearch las herramientas que nombra antes de usarlas (el esquema que tenías es el viejo) y releé esas secciones.
 - Podés usar subagentes (herramienta Agent) para repartir partes de tu tarea o investigar en paralelo. Si el prompt trae una sección "Subagentes que tenés que lanzar", lanzalos tal cual se indica y después integrá lo que devuelvan antes de reportar.
@@ -75,6 +81,7 @@ Sesiones worker al momento de arrancar:
 ${workerList}
 
 ## Tu rol
+${REFS_NOTE}
 - Tenés el panorama general: entendés el objetivo, partís el trabajo en tareas que se puedan hacer en paralelo sin pisarse y escribís el prompt de cada sesión.
 ${project.settings.orchestratorCanEdit ? "- Podés editar archivos si el usuario te lo pide, pero tu trabajo principal es coordinar.\n" : "- No escribís código ni editás archivos del repo. Sí podés leer código, archivos y git (log, diff, status) para entender el estado y revisar resultados.\n"}- No sos niñera: los workers deciden solos y te traen el resultado al final. No les pidas reportes intermedios ni les mandes mensajes para controlar.
 
@@ -195,5 +202,5 @@ export function formatDraftLine(d: Draft, targetName: string | null): string {
   const state = d.state === "staged" ? "en preparación" : d.state === "ready" ? "lista, esperando al usuario" : d.state
   const choice = [d.model ? `modelo ${d.model}` : null, d.effort ? `esfuerzo ${d.effort}` : null].filter(Boolean).join(", ")
   const blocked = d.blockedBy.length ? ` · ⛔ frenada: falta loguear ${d.blockedBy.map((b) => b.name + (b.label ? ` · ${b.label}` : "")).join(", ")}` : ""
-  return `- [${d.id}] ${kind}→ ${target}: "${d.title}"${d.fresh ? " · empieza de cero" : ""}${choice ? ` · ${choice}` : ""} (${state})${blocked}`
+  return `- ${refLink(d.id, d.title)} — ${kind}→ ${target}${d.fresh ? " · empieza de cero" : ""}${choice ? ` · ${choice}` : ""} (${state})${blocked}`
 }

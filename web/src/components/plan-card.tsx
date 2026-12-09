@@ -309,12 +309,16 @@ export function PlanCard({ draft, compact = false, bare = false, className }: { 
                 : "En pausa: el paso siguiente sale cuando lo reanudes."}
             {/* Trabado, lo que reportó el paso dice más que la nota (que es para la orquestadora). */}
             {(stuck && current?.summary ? current.summary : note(draft.planNote)) && (
-              <span className="mt-1 block whitespace-pre-wrap">{stuck && current?.summary ? current.summary : note(draft.planNote)}</span>
+              <span className="mt-1 block whitespace-pre-wrap">
+                <RefText text={(stuck && current?.summary ? current.summary : note(draft.planNote)) ?? ""} />
+              </span>
             )}
           </p>
         )}
         {!paused && draft.planNote && (draft.planState === "done" || draft.planState === "cancelled") && (
-          <p className="mt-2 text-xs text-muted-foreground">{note(draft.planNote)}</p>
+          <p className="mt-2 text-xs text-muted-foreground">
+            <RefText text={note(draft.planNote) ?? ""} />
+          </p>
         )}
         {revision && (
           <p className="mt-2 text-xs text-muted-foreground">

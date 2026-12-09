@@ -48,6 +48,8 @@
     result({})
     continue
   }
+  // "ECO <texto>": contesta con ese texto tal cual (markdown, referencias cp:…), para ver cómo se dibuja un mensaje de la sesión.
+  if (text.startsWith("ECO ")) { say(text.slice(4)); result({}); continue }
   if (text.startsWith("MUERE")) { process.stderr.write("Error: API Error: 529 Overloaded\n"); process.exit(3) }
   if (text.startsWith("PERMISO")) {
     out({ type: "control_request", request_id: "p-" + Math.random().toString(36).slice(2), request: { subtype: "can_use_tool", tool_name: "Bash", tool_use_id: "toolu_p1", input: { command: "npm run db:migrate -- --env staging", description: "Correr las migraciones en staging" } } })

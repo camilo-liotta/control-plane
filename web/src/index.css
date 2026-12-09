@@ -399,18 +399,37 @@
   animation: node-dot 1.2s ease-in-out infinite;
 }
 
-/* Lo que se muestra al llegar desde un aviso (lib/reveal.ts). */
+/* Lo que se muestra al llegar a algo desde un aviso o una referencia (lib/reveal.ts): un anillo que se abre y se apaga, dos
+   veces, cuando el scroll frena. Además del aro de afuera, uno adentro: los contenedores con overflow lo recortan. */
 @keyframes reveal-flash {
   0%,
-  40% {
-    box-shadow: 0 0 0 3px color-mix(in oklch, var(--status-attention) 55%, transparent);
-  }
+  50%,
   100% {
-    box-shadow: 0 0 0 3px transparent;
+    box-shadow:
+      0 0 0 0 color-mix(in oklch, var(--ring) 55%, transparent),
+      inset 0 0 0 2px color-mix(in oklch, var(--ring) 0%, transparent);
+  }
+  6%,
+  56% {
+    box-shadow:
+      0 0 0 2px color-mix(in oklch, var(--ring) 60%, transparent),
+      inset 0 0 0 2px color-mix(in oklch, var(--ring) 55%, transparent);
+  }
+  44%,
+  94% {
+    box-shadow:
+      0 0 0 10px color-mix(in oklch, var(--ring) 0%, transparent),
+      inset 0 0 0 2px color-mix(in oklch, var(--ring) 0%, transparent);
   }
 }
 .reveal-flash {
-  animation: reveal-flash 1.8s ease-out;
+  animation: reveal-flash 1.6s ease-out;
+}
+/* Con "reducir movimiento": un resaltado fijo (lo saca el JS a los ~1,5 s) en vez del pulso. */
+.reveal-hold {
+  box-shadow:
+    0 0 0 3px color-mix(in oklch, var(--ring) 60%, transparent),
+    inset 0 0 0 2px color-mix(in oklch, var(--ring) 55%, transparent);
 }
 
 /* Llegó una tarea para vos: un aro que se abre y se desvanece alrededor del chip, una sola vez. */

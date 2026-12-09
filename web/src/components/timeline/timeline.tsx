@@ -127,7 +127,7 @@ function UserBubble({ ev }: { ev: Ev<"user"> }) {
       {event.attachments && event.attachments.length > 0 && <AttachmentList items={event.attachments} />}
       {event.text && (
         <div className="bubble-user max-w-[85%] px-4 py-2.5 text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
-          {event.text}
+          <RefText text={event.text} />
         </div>
       )}
       {event.subagents && event.subagents.length > 0 && (
@@ -150,7 +150,9 @@ function PeerMessage({ ev }: { ev: Ev<"peer"> }) {
         </span>
         <span className="ml-auto shrink-0 text-2xs">{clock(ev.ts)}</span>
       </div>
-      <p className="text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">{ev.event.body}</p>
+      <p className="text-sm leading-relaxed whitespace-pre-wrap wrap-anywhere">
+        <RefText text={ev.event.body} />
+      </p>
     </div>
   )
 }
@@ -193,7 +195,15 @@ function Notice({ ev }: { ev: Ev<"notice"> }) {
       )}
     >
       <Icon aria-label={level === "error" ? "Error" : level === "warn" ? "Aviso" : undefined} />
-      {multiline ? <pre className="min-w-0 font-mono text-2xs whitespace-pre-wrap wrap-anywhere">{text}</pre> : <span className="min-w-0 wrap-anywhere">{text}</span>}
+      {multiline ? (
+        <pre className="min-w-0 font-mono text-2xs whitespace-pre-wrap wrap-anywhere">
+          <RefText text={text} />
+        </pre>
+      ) : (
+        <span className="min-w-0 wrap-anywhere">
+          <RefText text={text} />
+        </span>
+      )}
     </div>
   )
 }
@@ -273,7 +283,7 @@ function BatchCard({ ev }: { ev: Ev<"batch"> }) {
                 </span>
               </TonePill>
               <span className="line-clamp-2 text-foreground/85" title={r!.summary}>
-                {r!.summary}
+                <RefText text={r!.summary} />
               </span>
             </li>
           ))}
@@ -289,7 +299,7 @@ function BatchCard({ ev }: { ev: Ev<"batch"> }) {
         <ChevronRight className={cn("size-3 transition-transform", open && "rotate-90")} />
         {open ? "Ocultar el mensaje que recibió" : "Ver el mensaje que recibió"}
       </button>
-      {open && <pre className="mt-2 max-h-96 overflow-auto rounded-xl bg-muted/60 p-3 font-mono text-2xs leading-relaxed whitespace-pre-wrap">{ev.event.text}</pre>}
+      {open && <pre className="mt-2 max-h-96 overflow-auto rounded-xl bg-muted/60 p-3 font-mono text-2xs leading-relaxed whitespace-pre-wrap"><RefText text={ev.event.text} /></pre>}
     </div>
   )
 }
