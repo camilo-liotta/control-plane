@@ -44,7 +44,7 @@ export function PairDevice() {
   }
 
   return (
-    <main className="flex h-svh items-center justify-center bg-sidebar p-4">
+    <main className="flex h-svh items-center justify-center bg-sidebar-solid p-4">
       <form
         onSubmit={submit}
         className="surface-card grid w-full max-w-sm gap-4 p-6"

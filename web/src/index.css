@@ -87,6 +87,8 @@
   --color-sidebar-primary: var(--sidebar-primary);
   --color-sidebar-foreground: var(--sidebar-foreground);
   --color-sidebar: var(--sidebar);
+  /* El color del lienzo sin transparencia: para lo que tiene que ser opaco aunque el lienzo no lo sea. */
+  --color-sidebar-solid: var(--sidebar-solid);
   --color-chart-5: var(--chart-5);
   --color-chart-4: var(--chart-4);
   --color-chart-3: var(--chart-3);
@@ -143,7 +145,8 @@
   --border: oklch(0.915 0.007 280);
   --input: oklch(0.85 0.01 280);
   --ring: oklch(0.55 0.15 275);
-  --sidebar: oklch(0.955 0.007 280);
+  --sidebar-solid: oklch(0.955 0.007 280);
+  --sidebar: var(--sidebar-solid);
   --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
@@ -197,7 +200,8 @@
   --border: oklch(1 0 0 / 8%);
   --input: oklch(1 0 0 / 16%);
   --ring: oklch(0.72 0.13 275);
-  --sidebar: oklch(0.155 0.008 280);
+  --sidebar-solid: oklch(0.155 0.008 280);
+  --sidebar: var(--sidebar-solid);
   --sidebar-accent: oklch(0.23 0.011 280);
   --sidebar-border: oklch(1 0 0 / 9%);
   --chart-1: oklch(0.7 0.15 265);
@@ -291,7 +295,7 @@
     box-shadow: var(--elev-1), 0 0 0 1px var(--input);
   }
   .session-panel {
-    background: color-mix(in oklch, var(--sidebar) 45%, var(--background));
+    background: color-mix(in oklch, var(--sidebar-solid) 45%, var(--background));
   }
 
   /* Luz de estado: late mientras la sesión trabaja; el error es un rombo (no solo un color). */
@@ -514,3 +518,48 @@ a.file-ref:hover > code {
   @apply bg-muted/60 font-semibold;
 }
 
+
+/*
+ * Lienzo translúcido (solo dentro de la app de escritorio, ver lib/desktop-appearance.ts, que pone
+ * `data-translucency` en <html>). Translúcido: la barra lateral y el marco alrededor del panel
+ * principal (`--sidebar`, que es también `--color-canvas`). Opaco: el panel principal, las ventanas
+ * flotantes, los menús, los diálogos y las hojas (usan --background, --card y --popover, que no cambian).
+ * En el navegador no hay `data-translucency` y nada de esto aplica.
+ *
+ * - vibrancy (Mac): el vidrio lo pone macOS; la página queda transparente y la barra lleva solo un tinte leve.
+ * - transparent (Linux): sin desenfoque (GNOME no desenfoca lo de atrás de una app), así que el lienzo
+ *   es bastante opaco para que el texto se lea sobre cualquier fondo de escritorio.
+ */
+html[data-translucency],
+html[data-translucency] body,
+html[data-translucency] #root {
+  background: transparent;
+}
+html[data-translucency="vibrancy"] {
+  --sidebar: oklch(0.97 0.005 280 / 0.1);
+  --sidebar-accent: oklch(0.2 0.02 280 / 0.08);
+  --sidebar-border: oklch(0.2 0.02 280 / 0.1);
+}
+html.dark[data-translucency="vibrancy"] {
+  --sidebar: oklch(0.15 0.008 280 / 0.2);
+  --sidebar-accent: oklch(1 0 0 / 0.1);
+  --sidebar-border: oklch(1 0 0 / 0.1);
+}
+html[data-translucency="transparent"] {
+  --sidebar: oklch(0.955 0.007 280 / 0.85);
+  --sidebar-accent: oklch(0.2 0.02 280 / 0.08);
+  --sidebar-border: oklch(0.2 0.02 280 / 0.12);
+}
+html.dark[data-translucency="transparent"] {
+  --sidebar: oklch(0.155 0.008 280 / 0.85);
+  --sidebar-accent: oklch(1 0 0 / 0.1);
+  --sidebar-border: oklch(1 0 0 / 0.12);
+}
+/* El panel principal sigue siendo una hoja opaca sobre el vidrio, con su sombra. */
+html[data-translucency] [data-slot="sidebar-inset"] {
+  background-color: var(--background);
+}
+/* Si algún día los semáforos de Mac van superpuestos (titleBarInset), el encabezado les deja su lugar cuando la barra está cerrada. */
+html[data-titlebar-inset] .page-header-inset {
+  padding-left: max(0.75rem, calc(var(--cp-inset-left, 0px) - 0.5rem));
+}

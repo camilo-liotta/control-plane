@@ -7,8 +7,10 @@ import { ThemeProvider } from "@/components/theme-provider.tsx"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { installUndoKeys } from "@/lib/edit-keys"
+import { installDesktopAppearance } from "@/lib/desktop-appearance"
 import { installDesktopApi, installWhatsNew } from "@/lib/notify"
 
+installDesktopAppearance()
 installDesktopApi()
 installWhatsNew()
 installUndoKeys()

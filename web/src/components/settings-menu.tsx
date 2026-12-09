@@ -10,6 +10,7 @@ import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip"
+import { setDesktopAppearance, useDesktopAppearance } from "@/lib/desktop-appearance"
 import { useEditor, useEditorStore } from "@/lib/editor"
 import { Switch } from "@/components/ui/switch"
 import { api } from "@/lib/api"
@@ -33,6 +34,7 @@ export function SettingsMenu() {
     setUi({ settingsFor: id })
   }
 
+  const desktop = useDesktopAppearance()
   const resume = useStore((s) => s.settings.resumeOnRenewal)
   const setResume = (v: boolean) =>
     api.saveSettings({ resumeOnRenewal: v }).then(
@@ -128,6 +130,21 @@ export function SettingsMenu() {
             <Switch checked={resume} onCheckedChange={(v) => void setResume(v)} aria-label="Retomar las sesiones cuando se renueva el uso" />
           </label>
         </div>
+        {desktop.canSetTranslucency && (
+          <div className="space-y-2 border-t pt-3">
+            <label className="flex items-center justify-between gap-3 text-sm">
+              <span>
+                Transparencia
+                <span className="block text-2xs text-muted-foreground">La barra lateral y el marco de la ventana se ven translúcidos; el contenido sigue opaco</span>
+              </span>
+              <Switch checked={desktop.translucencyEnabled} onCheckedChange={(v) => setDesktopAppearance({ translucency: v })} aria-label="Transparencia" />
+            </label>
+            {desktop.translucencyEnabled !== (desktop.translucency !== null) && <p className="text-2xs text-status-attention">Se aplica al reabrir la app.</p>}
+            {desktop.platform === "linux" && (
+              <p className="text-2xs leading-snug text-muted-foreground">Para que además se desenfoque lo de atrás, en GNOME podés usar la extensión Blur my Shell.</p>
+            )}
+          </div>
+        )}
         <div className="space-y-1.5 border-t pt-3">
           <p className="eyebrow">Acceso remoto</p>
           <button
