@@ -47,6 +47,8 @@ pub struct Settings {
     pub claude_path: Option<PathBuf>,
     /// Ya se avisó, al cerrar la ventana, que la app sigue en el ícono de la barra.
     pub close_hint_shown: bool,
+    /// Transparencia de la ventana (vibrancy en macOS, ventana translúcida en Linux).
+    pub translucency: bool,
 }
 
 impl Default for Settings {
@@ -61,6 +63,7 @@ impl Default for Settings {
             update_notified: None,
             claude_path: None,
             close_hint_shown: false,
+            translucency: crate::appearance::default_enabled(crate::appearance::Platform::current()),
         }
     }
 }
@@ -82,6 +85,7 @@ impl Settings {
             update_notified: field(&map, "updateNotified", d.update_notified),
             claude_path: field(&map, "claudePath", d.claude_path),
             close_hint_shown: field(&map, "closeHintShown", d.close_hint_shown),
+            translucency: field(&map, "translucency", d.translucency),
         }
     }
 
@@ -173,6 +177,26 @@ mod tests {
     }
 
     #[test]
+    fn translucency_defaults_per_platform_and_falls_back() {
+        use crate::appearance::{default_enabled, Platform};
+        assert_eq!(
+            Settings::default().translucency,
+            default_enabled(Platform::current())
+        );
+        assert_eq!(
+            Settings::from_json("{}").translucency,
+            Settings::default().translucency
+        );
+        assert!(!Settings::from_json(r#"{"translucency":false}"#).translucency);
+        assert!(Settings::from_json(r#"{"translucency":true}"#).translucency);
+        // Un valor inválido deja el de fábrica.
+        assert_eq!(
+            Settings::from_json(r#"{"translucency":"si"}"#).translucency,
+            Settings::default().translucency
+        );
+    }
+
+    #[test]
     fn roundtrip() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("sub").join(FILE_NAME);
@@ -186,6 +210,7 @@ mod tests {
             update_notified: Some("0.2.0".into()),
             claude_path: Some(PathBuf::from("/opt/claude/bin/claude")),
             close_hint_shown: true,
+            translucency: false,
         };
         s.save_to(&file).unwrap();
         assert_eq!(Settings::load_from(&file), s);
