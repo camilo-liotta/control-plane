@@ -563,3 +563,11 @@ html[data-translucency] [data-slot="sidebar-inset"] {
 html[data-titlebar-inset] .page-header-inset {
   padding-left: max(0.75rem, calc(var(--cp-inset-left, 0px) - 0.5rem));
 }
+
+/* «Reducir transparencia» del sistema (macOS): el vidrio ya se vuelve opaco; el lienzo también, sin tinte semitransparente encima. */
+@media (prefers-reduced-transparency: reduce) {
+  html[data-translucency],
+  html.dark[data-translucency] {
+    --sidebar: var(--sidebar-solid);
+  }
+}
