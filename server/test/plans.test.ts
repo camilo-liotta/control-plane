@@ -226,7 +226,7 @@ describe("planes por pasos", () => {
     assert.equal(reports[0]!.taskTitle, "Modelos")
     assert.match(reports[0]!.summary, /^«Modelos» terminado: 3 pasos\./)
     assert.ok(!reports[0]!.summary.includes(plan().id), "el id no va en el resumen (lo ve el usuario)")
-    assert.match(reports[0]!.details!, new RegExp(`^Plan ${plan().id}\\.`))
+    assert.match(reports[0]!.details!, new RegExp(`^Plan \\[Modelos\\]\\(cp:${plan().id}\\)\\.`))
     assert.equal(plan().planNote, "Terminó: 3 pasos.")
     assert.match(reports[0]!.details!, /### Paso 1: Tipos \(sonnet, medium\)\nTipos listos[\s\S]*### Paso 3: Revisión/)
     await sleep(100)
@@ -257,7 +257,7 @@ describe("planes por pasos", () => {
     assert.equal(r!.status, "blocked")
     assert.match(r!.summary, /en pausa en el paso 1 de 3 \(«Tipos»\)\. Quedó bloqueado\.\nFalta una decisión/)
     assert.ok(!r!.summary.includes(d.id), "el id no va en el resumen (lo ve el usuario)")
-    assert.match(r!.details!, new RegExp(`Plan ${d.id}\\.`))
+    assert.match(r!.details!, new RegExp(`Plan \\[[^\\]]+\\]\\(cp:${d.id}\\)\\.`))
     assert.equal(d.planNote, "Quedó bloqueado.")
     assert.match(r!.details!, /Faltan 2 pasos/)
     assert.match(r!.details!, /resume_plan/)
@@ -496,7 +496,7 @@ describe("planes por pasos", () => {
 
   it("list_proposals y list_sessions muestran los planes", async () => {
     orch.plans.propose(orq, { session: "BACKEND", title: "Modelos", steps: STEPS })
-    assert.match(orch.listProposals(projectId), /plan de 3 pasos → BACKEND: "Modelos"[\s\S]*2\. Tests \(modelo haiku, de cero\)/)
+    assert.match(orch.listProposals(projectId), /\[Modelos\]\(cp:d_\w+\) — plan de 3 pasos → BACKEND[\s\S]*2\. Tests \(modelo haiku, de cero\)/)
     sessions.endTurn(orq)
     await orch.sendDraft(plan().id, {})
     assert.match(orch.listProposals(projectId), /Planes aprobados que siguen[\s\S]*en curso, paso 1 de 3[\s\S]*1\. Tipos \(modelo sonnet, esfuerzo medium\) \[en curso\]/)

@@ -13,6 +13,7 @@ import { Button, buttonVariants } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { isFloatingOpen, useFloatingTasks } from "@/lib/floating-tasks"
 import { isMac } from "@/lib/nav"
+import { reveal } from "@/lib/reveal"
 import { useStore } from "@/lib/store"
 import { useUi } from "@/lib/ui"
 import { cn } from "@/lib/utils"
@@ -113,6 +114,35 @@ export function FloatingTasks({ projectId }: { projectId: string }) {
     if (fresh.length) setArrival((a) => ({ n: a.n + 1, title: fresh[0]!.title }))
   }, [items])
 
+  // Una referencia a una tarea (cp:t_…) desde el chat: abre el panel, baja dentro de él hasta la tarea, la despliega y la resalta.
+  const pendingReveal = useUi((s) => s.reveal)
+  const setUi = useUi((s) => s.set)
+  const [revealItem, setRevealItem] = useState<string | null>(null)
+  const clearTag = useRef(view.setTag)
+  clearTag.current = view.setTag
+  useEffect(() => {
+    if (pendingReveal?.kind !== "floating-task" || pendingReveal.id !== projectId || !pendingReveal.item) return
+    const item = pendingReveal.item
+    const selector = `[data-floating-tasks-panel] [data-task-id="${CSS.escape(item)}"], [data-floating-tasks-sheet] [data-task-id="${CSS.escape(item)}"]`
+    clearTag.current(null)
+    useFloatingTasks.getState().open(projectId)
+    setRevealItem(item)
+    let raf = 0
+    let tries = 0
+    // Unos cuadros para que el panel se dibuje y la fila se despliegue antes de medir a dónde hay que bajar.
+    let wait = 3
+    const look = () => {
+      const el = wait-- > 0 ? null : document.querySelector<HTMLElement>(selector)
+      if (el && !el.hidden) {
+        reveal(el)
+        setUi({ reveal: null })
+      } else if (++tries < 90) raf = requestAnimationFrame(look)
+      else setUi({ reveal: null })
+    }
+    raf = requestAnimationFrame(look)
+    return () => cancelAnimationFrame(raf)
+  }, [pendingReveal, projectId, setUi])
+
   const tone = urgent.length > 0
   const label =
     `${count} ${count === 1 ? "tarea abierta" : "tareas abiertas"}` +
@@ -168,7 +198,7 @@ export function FloatingTasks({ projectId }: { projectId: string }) {
               className="pointer-events-auto flex max-h-[70vh] min-h-0 w-full flex-col overflow-hidden rounded-2xl bg-popover text-sm text-popover-foreground shadow-overlay ring-1 ring-foreground/10 outline-none motion-safe:animate-in motion-safe:fade-in-0 motion-safe:slide-in-from-top-2 motion-safe:duration-150"
             >
               <PanelHeader projectId={projectId} count={count} pinned={pinned} onPin={() => pin(projectId, !pinned)} onClose={() => close(projectId)} shortcut={shortcut} />
-              <PanelBody view={view} logins={logins} secrets={secrets} />
+              <PanelBody view={view} logins={logins} secrets={secrets} revealItem={revealItem} />
             </section>
           )}
         </div>
@@ -182,7 +212,7 @@ export function FloatingTasks({ projectId }: { projectId: string }) {
               <SheetDescription className="sr-only">Las tareas abiertas del proyecto, en el orden en que conviene hacerlas.</SheetDescription>
               <PanelHeader projectId={projectId} count={count} sheet shortcut={shortcut} />
             </SheetHeader>
-            <PanelBody view={view} logins={logins} secrets={secrets} />
+            <PanelBody view={view} logins={logins} secrets={secrets} revealItem={revealItem} />
           </SheetContent>
         </Sheet>
       )}
@@ -261,7 +291,7 @@ function PanelHeader({
   )
 }
 
-function PanelBody({ view, logins, secrets }: { view: ProjectTasks; logins: LoginRequest[]; secrets: SecretRequest[] }) {
+function PanelBody({ view, logins, secrets, revealItem }: { view: ProjectTasks; logins: LoginRequest[]; secrets: SecretRequest[]; revealItem: string | null }) {
   const tasks = view.visible.length > 0
   return (
     <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
@@ -286,7 +316,7 @@ function PanelBody({ view, logins, secrets }: { view: ProjectTasks; logins: Logi
         </section>
       )}
       {(logins.length > 0 || secrets.length > 0) && tasks && <h3 className="border-t px-4 pt-3 pb-1.5 text-2xs font-semibold tracking-wide text-muted-foreground uppercase sm:px-5">Tareas · {view.visible.length}</h3>}
-      <OpenTaskList view={view} />
+      <OpenTaskList view={view} revealItem={revealItem} />
     </div>
   )
 }

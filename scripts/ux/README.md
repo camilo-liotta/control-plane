@@ -124,6 +124,16 @@ node scripts/ux/e2e-background.mjs
 
 Deja en WEB un comando que corre, una escucha, un build que terminó y una migración que falló (el Claude falso: `BG shell|monitor <descripción>|<comando>`, `BGLINE`, `BGLOT`, `BGEND`), y recorre el panel, la salida en vivo (seguir el final, scrollear, "Ir al final"), las dos ventanas flotantes juntas (con el `.env`), el resumen del proyecto, la barra lateral y, al final, cortar. 1440, 900 y 380 px, claro y oscuro. Capturas en `~/.cache/cp-ux/background`. Escribe un `.env` de mentira en el repo sembrado de WEB. Si corrés `e2e-background` dos veces sobre el mismo sembrado, la segunda ya encuentra la escucha cortada: volvé a sembrar con `server --reset`.
 
+## Referencias `cp:` (prueba de punta a punta)
+
+```bash
+env -u NODE_ENV npm run build -w web
+CP_UX_HOME=~/.cache/cp-ux/referencias node scripts/ux/ux.mjs browser     # el navegador (CDP :9340)
+CP_UX_HOME=~/.cache/cp-ux/referencias node scripts/ux/e2e-referencias.mjs   # server propio en :4743; `keep` lo deja levantado
+```
+
+Arma un proyecto con una propuesta vieja (más atrás de lo que se carga), 110 turnos después, una propuesta y un plan listos, tareas (abierta, hecha y de otro proyecto), un pedido de login y uno de datos, y un mensaje de la sesión (`ECO <texto>` del Claude falso) con `[título](cp:id)`, ids sueltos (en negrita, en código inline, en un bloque de código) y ids que no existen. Comprueba cómo se dibujan y el clic de cada tipo (el pulso empieza recién cuando el scroll frenó, el marco de la app no se corre), con «reducir movimiento» y a 1440 y 380 px, claro y oscuro. Capturas en `~/.cache/cp-ux/referencias/shots`. En WebKitGTK: `keep`, `bash scripts/ux/webkit/run.sh serve http://127.0.0.1:4743/` y `node scripts/ux/webkit/e2e-referencias.mjs`.
+
 ## Apagar (siempre por pid)
 
 ```bash

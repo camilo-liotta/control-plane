@@ -389,7 +389,7 @@ describe("cola de resultados", () => {
     sessions.endTurn(orq)
     orch.report(a, { status: "done", summary: "ok" })
     await sleep(400)
-    assert.match(sessions.sent.at(-1)!.text, /Aprobó d_\w+ → BACKEND \(empezando de cero\), con Sonnet 5\.5 · esfuerzo medio: "Tests"/)
+    assert.match(sessions.sent.at(-1)!.text, /Aprobó \[Tests\]\(cp:d_\w+\) → BACKEND \(empezando de cero\), con Sonnet 5\.5 · esfuerzo medio/)
   })
 
   it("propose_prompt y propose_session exigen modelo y esfuerzo, con un error que enseña a corregirse", () => {
@@ -431,7 +431,7 @@ describe("cola de resultados", () => {
     sessions.endTurn(orq)
     orch.report(a, { status: "done", summary: "ok" })
     await sleep(400)
-    assert.match(sessions.sent.at(-1)!.text, /Aprobó con cambios d_\w+ → BACKEND, con Opus 5\.5 · esfuerzo máximo/)
+    assert.match(sessions.sent.at(-1)!.text, /Aprobó con cambios \[[^\]]+\]\(cp:d_\w+\) → BACKEND, con Opus 5\.5 · esfuerzo máximo/)
   })
 
   it("update_proposal cambia o saca el modelo", () => {
@@ -442,7 +442,7 @@ describe("cola de resultados", () => {
     assert.equal(db.getDraft(d!.id)!.model, "sonnet")
     orch.updateProposal(orq, { id: d!.id, model: null, effort: null })
     assert.equal(db.getDraft(d!.id)!.model, null)
-    assert.match(orch.listProposals(projectId), /T"/)
+    assert.match(orch.listProposals(projectId), /\[T\]\(cp:d_\w+\) — /)
     orch.updateProposal(orq, { id: d!.id, model: "opus", effort: "xhigh" })
     assert.match(orch.listProposals(projectId), /modelo opus, esfuerzo xhigh/)
   })

@@ -43,7 +43,7 @@ interface UiState {
    * Lo que la página de destino tiene que mostrar al llegar. Con `item`, además, cuál dentro de la
    * sección (con "tasks", el id de la tarea: el resumen del proyecto la abre; con "plan", el id del plan).
    */
-  reveal: { kind: "proposals" | "tasks" | "environments" | "archived" | "plan" | "secret"; id: string; item?: string; at: number } | null
+  reveal: { kind: "proposals" | "tasks" | "environments" | "archived" | "plan" | "secret" | "draft" | "login" | "floating-task"; id: string; item?: string; at: number } | null
   /** Pedido de mostrar "En segundo plano" en el panel de la sesión (el indicador de la barra, el encabezado o las tarjetas). La página de la sesión lo atiende y lo limpia. */
   panelRequest: { sessionId: string; at: number } | null
   /** Versión nueva de la app de escritorio (la avisa la app; se actualiza desde el menú de su ícono). */

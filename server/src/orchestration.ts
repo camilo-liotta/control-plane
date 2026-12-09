@@ -10,6 +10,7 @@ import { LimitedError } from "./limit.ts"
 import type { SendOptions, SessionManager, TurnEndInfo } from "./sessions.ts"
 import { checkModelChoice, choiceLabel, findModel, sessionChoice } from "./shared/models.ts"
 import { describeBlock, LoginBlockedError, type LoginHook } from "./logins.ts"
+import { refLink } from "./shared/refs.ts"
 import type { BatchProjectMessage, Draft, LoginNeed, Project, ProjectMessage, Report, ReportStatus, ReviewState, SessionStatus, SubagentSpec } from "./shared/types.ts"
 import { errorMessage, now, sanitizeSessionName, shortId } from "./util.ts"
 
@@ -1131,7 +1132,7 @@ export class Orchestration {
         await this.sendOrHold(target.id, message, { origin: "draft", draftId: d.id, draftTitle: title, display: prompt, subagents })
         this.noteDecision(
           d.projectId,
-          `${auto ? "Se envió automáticamente" : edited ? "Aprobó con cambios" : "Aprobó"} ${d.id} → ${target.name}${fresh ? " (empezando de cero)" : ""}${withChoice ? `, con ${withChoice}` : ""}: "${title}"${edited ? `. Versión enviada:\n${prompt}` : ""}`
+          `${auto ? "Se envió automáticamente" : edited ? "Aprobó con cambios" : "Aprobó"} ${refLink(d.id, title)} → ${target.name}${fresh ? " (empezando de cero)" : ""}${withChoice ? `, con ${withChoice}` : ""}${edited ? `. Versión enviada:\n${prompt}` : ""}`
         )
       } else {
         const name = sanitizeSessionName(edits.name || d.newSession?.name || "").toUpperCase()
@@ -1144,7 +1145,7 @@ export class Orchestration {
         await this.sendOrHold(worker.id, message, { origin: "draft", draftId: d.id, draftTitle: title, display: prompt, subagents })
         this.noteDecision(
           d.projectId,
-          `Creó la sesión ${name} (${d.id})${withChoice ? `, con ${withChoice},` : ""} con el prompt "${title}"${edited ? " (con cambios)" : ""}`
+          `Creó la sesión ${name}${withChoice ? `, con ${withChoice},` : ""} con el prompt ${refLink(d.id, title)}${edited ? " (con cambios)" : ""}`
         )
       }
     } catch (err) {
@@ -1162,7 +1163,7 @@ export class Orchestration {
     if (!d) throw new Error("La propuesta no existe")
     if (d.state === "sent" || d.state === "discarded") throw new Error("La propuesta ya no está pendiente")
     this.db.updateDraft(d.id, { state: "discarded", decidedAt: now(), updatedAt: now() })
-    this.noteDecision(d.projectId, `Descartó ${d.id}: "${d.title}"`)
+    this.noteDecision(d.projectId, `Descartó ${refLink(d.id, d.title)}`)
     this.broadcastDraft(d.id)
     this.broadcastProject(d.projectId)
     return this.db.getDraft(d.id)!

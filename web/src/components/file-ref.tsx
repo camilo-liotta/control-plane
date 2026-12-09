@@ -1,7 +1,9 @@
 import { createContext, useContext, useMemo, useState } from "react"
 
 import { textRefs } from "@shared/file-refs"
+import { textIdRefs } from "@shared/refs"
 
+import { RefLink } from "@/components/ref-link"
 import { useCan } from "@/lib/access"
 import { api } from "@/lib/api"
 import { EDITOR_NAMES, useEditor, useEditorStore } from "@/lib/editor"
@@ -49,22 +51,46 @@ export function FileRefLink({ input, children }: { input: string; children: Reac
   )
 }
 
-/** Texto plano (sin markdown) con las rutas a archivos linkeadas. */
+/**
+ * Texto plano (sin markdown) con las referencias linkeadas: las rutas a archivos (si hay con qué resolverlas) y los pedidos
+ * (`[título](cp:id)` o un id suelto de propuesta, plan, tarea o pedido), que se dibujan con su título vivo.
+ */
 export function RefText({ text }: { text: string }) {
   const scope = useRefScope()
-  const refs = useMemo(() => (scope ? textRefs(text) : []), [scope, text])
-  if (!refs.length) return <>{text}</>
-  const out: React.ReactNode[] = []
-  let pos = 0
-  for (const r of refs) {
-    if (r.start > pos) out.push(text.slice(pos, r.start))
-    out.push(
-      <FileRefLink key={r.start} input={r.input}>
-        {r.input}
-      </FileRefLink>
-    )
-    pos = r.end
-  }
-  if (pos < text.length) out.push(text.slice(pos))
-  return <>{out}</>
+  const parts = useMemo(() => {
+    const out: ({ text: string } | { file: string } | { id: string; label: string | null })[] = []
+    const files = (chunk: string) => {
+      let pos = 0
+      for (const r of scope ? textRefs(chunk) : []) {
+        if (r.start > pos) out.push({ text: chunk.slice(pos, r.start) })
+        out.push({ file: r.input })
+        pos = r.end
+      }
+      if (pos < chunk.length) out.push({ text: chunk.slice(pos) })
+    }
+    let pos = 0
+    for (const r of textIdRefs(text)) {
+      if (r.start > pos) files(text.slice(pos, r.start))
+      out.push({ id: r.id, label: r.label })
+      pos = r.end
+    }
+    if (pos < text.length) files(text.slice(pos))
+    return out
+  }, [scope, text])
+  if (parts.length === 1 && "text" in parts[0]!) return <>{text}</>
+  return (
+    <>
+      {parts.map((p, i) =>
+        "text" in p ? (
+          p.text
+        ) : "file" in p ? (
+          <FileRefLink key={i} input={p.file}>
+            {p.file}
+          </FileRefLink>
+        ) : (
+          <RefLink key={i} id={p.id} label={p.label} />
+        )
+      )}
+    </>
+  )
 }
