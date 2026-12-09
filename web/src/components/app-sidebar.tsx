@@ -46,6 +46,7 @@ import { openDrafts, projectSessions, useProjects, useStore } from "@/lib/store"
 import { afkOf, afkSummary } from "@/lib/afk"
 import { useNav } from "@/lib/nav"
 import { useCan } from "@/lib/access"
+import { useDesktopAppearance } from "@/lib/desktop-appearance"
 import { useOpenInEditor } from "@/lib/editor"
 import { useUi } from "@/lib/ui"
 import { Shortcut } from "@/components/ui/kbd"
@@ -429,6 +430,7 @@ function NavLink({ icon: Icon, label, active, onClick, href, children }: {
 }
 
 export function AppSidebar() {
+  const desktop = useDesktopAppearance()
   const projects = useProjects()
   const manage = useCan("manage")
   const connected = useStore((s) => s.connected)
@@ -453,6 +455,8 @@ export function AppSidebar() {
   return (
     <Sidebar variant="inset">
       <SidebarHeader className="gap-2 pb-1">
+        {/* Con los semáforos de Mac superpuestos, su lugar (titleBarInset) queda libre arriba de todo. */}
+        {desktop.titleBarInset && <div aria-hidden style={{ height: desktop.titleBarInset.top }} />}
         <div className="flex h-8 items-center gap-2 px-2">
           <Link href="/" className="flex items-center gap-2 rounded-md outline-hidden focus-visible:ring-2 focus-visible:ring-sidebar-ring" aria-label="Inicio">
             <Mark className="size-4.5" />

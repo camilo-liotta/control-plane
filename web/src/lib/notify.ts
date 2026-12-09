@@ -18,7 +18,15 @@ export type DesktopTarget = string | { projectId?: string; sessionId?: string; o
 declare global {
   interface Window {
     /** Lo define la app de escritorio antes de cargar la página. */
-    __CONTROL_PLANE_DESKTOP__?: { version: string }
+    __CONTROL_PLANE_DESKTOP__?: {
+      version: string
+      /** Apariencia nativa (ver lib/desktop-appearance.ts); las pone la app y pueden faltar en versiones viejas. */
+      platform?: "macos" | "linux" | "windows"
+      translucency?: "vibrancy" | "transparent" | null
+      translucencyEnabled?: boolean
+      titleBarInset?: { top: number; left: number } | null
+      setAppearance?: (a: { theme?: "light" | "dark"; translucency?: boolean }) => void
+    }
     /** Lo que llama la app de escritorio (desde Rust, con eval) para mover la ventana. */
     __cpDesktop?: {
       open: (target: DesktopTarget) => boolean

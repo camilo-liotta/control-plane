@@ -1,6 +1,8 @@
 /* eslint-disable react-refresh/only-export-components */
 import * as React from "react"
 
+import { setDesktopAppearance } from "@/lib/desktop-appearance"
+
 type Theme = "dark" | "light" | "system"
 type ResolvedTheme = "dark" | "light"
 
@@ -93,6 +95,8 @@ export function ThemeProvider({
 
       root.classList.remove("light", "dark")
       root.classList.add(resolvedTheme)
+      // La app de escritorio pinta el vidrio y los semáforos según el tema efectivo.
+      setDesktopAppearance({ theme: resolvedTheme })
 
       if (restoreTransitions) {
         restoreTransitions()
