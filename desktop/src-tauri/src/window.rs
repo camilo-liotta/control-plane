@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use tauri::webview::NewWindowResponse;
 
+use crate::appearance;
 use crate::screen::{self, Screen};
 use tauri::{AppHandle, Manager, Runtime, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
@@ -136,10 +137,14 @@ fn open_external(url: &Url) {
     }
 }
 
-/// Lo que ve la web antes de cargar: que está dentro de la app, y en qué versión.
-fn init_script<R: Runtime>(app: &AppHandle<R>) -> String {
-    let info = serde_json::json!({ "version": app.package_info().version.to_string() });
-    format!("window.__CONTROL_PLANE_DESKTOP__ = Object.freeze({info});")
+/// Lo que ve la web antes de cargar: que está dentro de la app, en qué versión, y el estado de la
+/// transparencia con su `setAppearance` (ver `appearance`).
+fn init_script<R: Runtime>(
+    app: &AppHandle<R>,
+    ap: &appearance::Appearance,
+    enabled: bool,
+) -> String {
+    ap.init_script(&app.package_info().version.to_string(), enabled)
 }
 
 /// Crea la ventana principal con la pantalla local de carga. `port` es el puerto del dashboard
@@ -155,18 +160,42 @@ pub fn create_main<R: Runtime>(
     let handle = app.clone();
     let start = WebviewUrl::App(format!("index.html?{}", first.query().unwrap_or_default()).into());
 
+    // Transparencia: el ajuste guardado decide si la ventana nace transparente (Linux) o con el
+    // material del sistema (macOS); ver `appearance`.
+    let enabled = app.state::<crate::AppState>().settings().translucency;
+    let ap = appearance::Appearance::new(appearance::Platform::current(), enabled);
+    let init = init_script(app, &ap, enabled);
+    app.manage(ap.clone());
+
     let builder = WebviewWindowBuilder::new(app, MAIN, start);
     #[cfg(windows)]
     let builder = builder.additional_browser_args(BROWSER_ARGS);
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let builder = builder.transparent(ap.created_transparent);
+    #[cfg(target_os = "macos")]
+    let builder = if enabled {
+        builder.effects(appearance::mac_effects())
+    } else {
+        builder
+    };
+    let page_load_ap = ap.clone();
+    let page_load_handle = app.clone();
     builder
         .title("control-plane")
         .inner_size(1280.0, 820.0)
         .min_inner_size(720.0, 480.0)
         // Al iniciar sesión arranca escondida: solo la bandeja.
         .visible(!crate::startup::started_hidden())
-        .initialization_script(init_script(app))
+        .initialization_script(init)
         // Si hay una versión nueva, el cartel de la web se vuelve a mandar con cada carga.
-        .on_page_load(|w, payload| {
+        .on_page_load(move |w, payload| {
+            // El script de arranque trae el estado de cuando se creó la ventana: en cada carga se
+            // vuelve a mandar el de ahora (el ajuste puede haber cambiado desde entonces).
+            let enabled = page_load_handle
+                .state::<crate::AppState>()
+                .settings()
+                .translucency;
+            let _ = w.eval(page_load_ap.refresh_script(enabled));
             if payload.event() == tauri::webview::PageLoadEvent::Finished {
                 crate::update::on_page_load(w.app_handle());
             }
@@ -174,7 +203,11 @@ pub fn create_main<R: Runtime>(
         .on_navigation(move |url| {
             // Los botones de la pantalla local: nunca se navega, y solo valen con el token.
             if screen::is_action_url(url) {
-                if let Some(req) = screen::parse_action(url, &token) {
+                if let Some(req) = appearance::parse_request(url, &ap.token) {
+                    // `setAppearance` de la web (transparencia y tema), con su propio token.
+                    let app = handle.clone();
+                    let _ = handle.run_on_main_thread(move || appearance::apply(&app, req));
+                } else if let Some(req) = screen::parse_action(url, &token) {
                     on_action(req);
                 } else if let Some(t) = crate::update::retry_token(url) {
                     // "Reintentar" en "No se pudo actualizar" de la web (con su propio token).

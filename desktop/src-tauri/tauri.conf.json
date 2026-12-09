@@ -12,6 +12,7 @@
     "beforeBuildCommand": "npm run stage"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [],
     "security": {
       "csp": {
