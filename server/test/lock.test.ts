@@ -1,7 +1,6 @@
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
 import fs from "node:fs"
-import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { after, afterEach, before, beforeEach, describe, it } from "node:test"
@@ -9,15 +8,9 @@ import { after, afterEach, before, beforeEach, describe, it } from "node:test"
 import Fastify, { type FastifyInstance } from "fastify"
 
 import { localOnly, registerHealth } from "../src/http.ts"
+import { freePort } from "./ports.ts"
 import { acquireLock, LockError, pidAlive } from "../src/lock.ts"
 
-async function freePort(): Promise<number> {
-  const srv = net.createServer()
-  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r))
-  const port = (srv.address() as net.AddressInfo).port
-  await new Promise((r) => srv.close(r))
-  return port
-}
 
 /** Un proceso vivo que no es un control-plane. */
 function otherProcess() {

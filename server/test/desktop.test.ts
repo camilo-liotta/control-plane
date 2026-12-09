@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
 import fs from "node:fs"
-import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { after, before, describe, it } from "node:test"
@@ -16,15 +15,9 @@ import { Hub } from "../src/hub.ts"
 import { SessionManager } from "../src/sessions.ts"
 import type { Draft, DesktopSummary, ServerMessage, Session, StoredEvent, UserTask } from "../src/shared/types.ts"
 import { writeFakeClaude } from "./fake-claude.ts"
+import { freePort } from "./ports.ts"
 import { tmpRunRoot } from "./run-root.ts"
 
-async function freePort(): Promise<number> {
-  const srv = net.createServer()
-  await new Promise<void>((r) => srv.listen(0, "127.0.0.1", r))
-  const port = (srv.address() as net.AddressInfo).port
-  await new Promise((r) => srv.close(r))
-  return port
-}
 
 const session = (id: string, projectId: string, status: Session["status"]) => ({ id, projectId, status }) as Session
 const draft = (id: string, projectId: string, state: Draft["state"]) => ({ id, projectId, state }) as Draft
