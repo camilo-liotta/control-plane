@@ -5,7 +5,7 @@
 //   env -u NODE_ENV npm run build -w web
 //   CP_UX_HOME=~/.cache/cp-ux/referencias node scripts/ux/ux.mjs browser     # el navegador (CDP :9340)
 //   CP_UX_HOME=~/.cache/cp-ux/referencias node scripts/ux/e2e-referencias.mjs   # CP_E2E_PORT (4743 por defecto)
-import { spawn } from "node:child_process"
+import { execFileSync, spawn } from "node:child_process"
 import fs from "node:fs"
 import path from "node:path"
 import { pathToFileURL } from "node:url"
@@ -37,8 +37,8 @@ esac
 `,
   { mode: 0o755 }
 )
-const { writeFakeClaude } = await import(pathToFileURL(path.join(REPO, "server/test/fake-claude.ts")).href)
-const fake = writeFakeClaude(ROOT)
+// El Claude falso del banco (el de los tests más ECO, DEMO…): arma ~/.cache/cp-ux/referencias/claude.mjs.
+const fake = execFileSync(process.execPath, [path.join(REPO, "scripts/ux/fake-claude.mjs")], { env: { ...process.env, CP_UX_HOME: CACHE }, encoding: "utf8" }).trim().split("\n").at(-1)
 
 let server = null
 const log = fs.openSync(path.join(ROOT, "server.log"), "a")
@@ -143,7 +143,14 @@ try {
 
   // ---- helpers de navegador
   const refIn = (t, id) => t.ev(`(() => { document.querySelectorAll("[data-e2e]").forEach((e) => e.removeAttribute("data-e2e")); const m = [...document.querySelectorAll(".md")].find((m) => m.textContent.startsWith("Referencias")); const el = m && [...m.querySelectorAll('[data-ref-id="${id}"]')].at(0); if (!el) return false; el.setAttribute("data-e2e", "1"); return true })()`)
-  const click = async (t, id) => { if (!(await refIn(t, id))) throw new Error("no hay referencia a " + id); await t.press("[data-e2e]", 50) }
+  // Un clic real (eventos de puntero) en la referencia. Sin scrollIntoView(block: center): eso puede desplazar el marco de la app (overflow: hidden).
+  const click = async (t, id) => {
+    if (!(await refIn(t, id))) throw new Error("no hay referencia a " + id)
+    const p = await t.ev(`(() => { const el = document.querySelector("[data-e2e]"); el.scrollIntoView({ block: "nearest" }); const b = el.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 } })()`)
+    for (const type of ["mouseMoved", "mousePressed", "mouseReleased"]) await t.send("Input.dispatchMouseEvent", { type, x: p.x, y: p.y, button: "left", clickCount: 1 })
+  }
+  /** El marco de la app (overflow: hidden) no se desplazó: un scrollIntoView mal usado lo corre y deja huecos arriba y abajo. */
+  const shellOk = (t) => t.ev(`[document.documentElement, document.body, ...document.querySelectorAll('#root, [data-slot="sidebar-wrapper"], [data-slot="sidebar-inset"]')].every((e) => e.scrollTop === 0 && e.scrollLeft === 0)`)
   /** Espera a que `sel` tenga el pulso; devuelve si el scroll ya había frenado (mismo lugar 300 ms después) y si está a la vista. */
   const pulsed = async (t, sel, cls = "reveal-flash", ms = 20000) => {
     const at = Date.now()
@@ -163,13 +170,12 @@ try {
     await t.ev(`localStorage.removeItem("control-plane:floating-tasks-pinned"); 1`)
     await t.theme(theme)
     await t.goto(pageOf(orq), 2200)
-    await t.ev(`document.querySelector('.md')?.scrollIntoView(); 1`)
   }
 
   // ---- 1440, claro: lo que se ve
   const t = await open({ base: BASE, width: 1440, height: 900 })
   await fresh(t, "light", 1440)
-  await t.ev(`[...document.querySelectorAll(".md")].find((m) => m.textContent.startsWith("Referencias")).scrollIntoView({ block: "center" }); 1`)
+  await t.ev(`[...document.querySelectorAll(".md")].find((m) => m.textContent.startsWith("Referencias")).scrollIntoView({ block: "nearest" }); 1`)
   await sleep(300)
   const info = await t.ev(`(() => { const m = [...document.querySelectorAll(".md")].find((m) => m.textContent.startsWith("Referencias")); const q = (s) => [...m.querySelectorAll(s)]; return { kinds: q("[data-ref-kind]").map((e) => e.dataset.refKind), text: m.textContent, gone: q("[data-ref-gone]").map((e) => [e.textContent, e.title]), inPre: q("pre [data-ref-id]").length, preText: m.querySelector("pre")?.textContent ?? "", strong: !!m.querySelector('strong [data-ref-id="${tOpen}"]'), codeRef: q('[data-ref-id="${dRecent}"]').length } })()`)
   check("1. cada tipo de link cp: se dibuja con su ícono (propuesta, plan, tarea ×3, login, datos)", ["proposal", "plan", "task", "task", "task", "login", "secret"].every((k) => info.kinds.includes(k)), info.kinds.join(","))
@@ -192,7 +198,7 @@ try {
   await fresh(t, "light", 1440)
   await click(t, dRecent)
   const p2 = await pulsed(t, `[data-draft-id="${dRecent}"]`)
-  check("9. propuesta lista: scroll hasta la tarjeta y pulso", !!p2 && p2.visible && p2.settled, JSON.stringify(p2))
+  check("9. propuesta lista: scroll hasta la tarjeta y pulso, sin correr el marco de la app", !!p2 && p2.visible && p2.settled && (await shellOk(t)), JSON.stringify(p2))
   await click(t, dPlan)
   const p3 = await pulsed(t, `[data-draft-id="${dPlan}"]`)
   check("10. plan: lo mismo", !!p3 && p3.visible && p3.settled)
@@ -201,6 +207,7 @@ try {
   await click(t, tOpen)
   const p4 = await pulsed(t, `[data-floating-tasks-panel] [data-task-id="${tOpen}"]`)
   check("11. tarea abierta: abre el panel flotante, baja hasta ella y la resalta", !!p4 && p4.visible && p4.settled, JSON.stringify(p4))
+  check("11b. …y el marco de la app no se corrió", await shellOk(t))
   check("12. …y la despliega", await t.ev(`!!document.querySelector('[data-floating-tasks-panel] [data-task-id="${tOpen}"] button[aria-expanded="true"]')`))
   await t.shot(`${SHOTS}/1440-light-3-tarea.png`)
   // ---- una tarea cerrada: el tablero, en las cerradas
@@ -226,7 +233,7 @@ try {
   check("16. pedido de datos: a su tarjeta", !!p8 && p8.visible && (await t.ev("location.pathname")) === pageOf(w), JSON.stringify(p8))
   // ---- lo que no existe: un toast, nunca un clic mudo
   await fresh(t, "light", 1440)
-  await t.ev(`[...document.querySelectorAll(".md")].find((m) => m.textContent.startsWith("Referencias")).scrollIntoView({ block: "center" }); 1`)
+  await t.ev(`[...document.querySelectorAll(".md")].find((m) => m.textContent.startsWith("Referencias")).scrollIntoView({ block: "nearest" }); 1`)
   await t.ev(`document.querySelector("[data-ref-gone]").setAttribute("data-e2e", "1"); 1`)
   await t.press("[data-e2e]", 500)
   check("17. una referencia que ya no existe avisa con un toast", await t.ev(`!!document.querySelector("[data-sonner-toast]")`))
@@ -247,7 +254,7 @@ try {
     const m = await open({ base: BASE, width, height: width === 380 ? 760 : 900 })
     await fresh(m, theme, width)
     const tag = `${width}-${theme}`
-    await m.ev(`[...document.querySelectorAll(".md")].find((m) => m.textContent.startsWith("Referencias")).scrollIntoView({ block: "center" }); 1`)
+    await m.ev(`[...document.querySelectorAll(".md")].find((m) => m.textContent.startsWith("Referencias")).scrollIntoView({ block: "nearest" }); 1`)
     await sleep(300)
     await m.shot(`${SHOTS}/${tag}-mensaje.png`)
     await click(m, tOpen)

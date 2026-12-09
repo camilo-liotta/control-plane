@@ -61,12 +61,34 @@ export function pulse(el: HTMLElement): () => void {
   }
 }
 
+/** El contenedor con scroll vertical más cercano (el chat, el panel de tareas, la página del tablero). */
+function scroller(el: HTMLElement): HTMLElement | null {
+  for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+    const o = getComputedStyle(p).overflowY
+    if ((o === "auto" || o === "scroll" || o === "overlay") && p.scrollHeight > p.clientHeight + 1) return p
+  }
+  return null
+}
+
+/**
+ * Centra el elemento en su contenedor con scroll. No se usa `scrollIntoView`: cuando el elemento no se puede centrar (una tarjeta
+ * al final del chat), sigue subiendo por los contenedores de afuera y desplaza el marco de la app (que es `overflow: hidden`).
+ */
+function centerIn(el: HTMLElement, behavior: ScrollBehavior) {
+  const box = scroller(el)
+  if (!box) return el.scrollIntoView({ block: "nearest", behavior })
+  const r = el.getBoundingClientRect()
+  const b = box.getBoundingClientRect()
+  const top = box.scrollTop + (r.top + r.height / 2) - (b.top + b.height / 2)
+  box.scrollTo({ top: Math.max(0, top), behavior })
+}
+
 /**
  * Lleva la vista hasta un elemento y, cuando el scroll frena, lo resalta con un pulso. Es lo único que se usa para llegar a algo
  * (propuestas, tareas, pedidos de login y de datos, avisos). Devuelve cómo cancelarlo.
  */
 export function scrollToAndPulse(el: HTMLElement): () => void {
-  el.scrollIntoView({ block: "center", behavior: reducedMotion() ? "auto" : "smooth" })
+  centerIn(el, reducedMotion() ? "auto" : "smooth")
   let stopPulse: (() => void) | null = null
   const stopWait = whenScrollSettles(el, () => (stopPulse = pulse(el)))
   return () => {
