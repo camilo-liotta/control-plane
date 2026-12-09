@@ -32,4 +32,5 @@ jobs:
       - run: npm run typecheck
       # Incluye el chequeo de versión y el de los scripts de shell.
       - run: npm test
+        timeout-minutes: 8
       - run: npm run build

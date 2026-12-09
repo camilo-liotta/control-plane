@@ -2,6 +2,7 @@ import assert from "node:assert/strict"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
+import { spawn } from "node:child_process"
 import { after, test } from "node:test"
 
 import { descendants, innerScript, shQuote, spawnPty, type Pty } from "../src/terminal/pty.ts"
@@ -24,6 +25,13 @@ const PTY_TEST = { timeout: 30_000 }
 const opened = new Set<Pty>()
 after(async () => {
   await Promise.all([...opened].map((p) => p.kill()))
+  // Último recurso: si algo (un hijo, un pipe) deja vivo al proceso, sale solo. Los resultados de los
+  // tests ya se informaron; esto evita que el job espere hasta que alguien lo cancele (el cuelgue de
+  // 38 minutos en el runner de macOS). `unref`: no demora la salida normal.
+  setTimeout(() => {
+    console.error("terminal-pty: el proceso seguía vivo 10 s después de los tests; salgo.")
+    process.exit(process.exitCode ?? 0)
+  }, 10_000).unref()
 })
 
 /** Espera a que `ok` se cumpla, o falla con `what`. */
@@ -161,6 +169,35 @@ test("dice qué corre adentro de la shell: nada en el prompt, el comando mientra
   } finally {
     await t.pty.kill()
   }
+})
+
+test("después de cerrar la terminal el proceso de Node termina solo, aunque quede algo vivo", PTY_TEST, async () => {
+  // Un programa aparte: abre una terminal, deja un job de fondo y la cierra sin esperar nada más. Si
+  // algún pipe o hijo quedara abierto, no terminaría nunca (era el cuelgue del job de macOS).
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "cp-term-"))
+  const script = `
+    import { spawnPty } from ${JSON.stringify(new URL("../src/terminal/pty.ts", import.meta.url).href)}
+    const pty = spawnPty({ shell: "/bin/bash", cwd: ${JSON.stringify(home)}, env: { PATH: process.env.PATH, HOME: ${JSON.stringify(home)}, TERM: "xterm" }, cols: 80, rows: 24 })
+    let out = ""
+    pty.onData((d) => (out += d))
+    while (!out.includes("$ ") && !out.includes("# ")) await new Promise((r) => setTimeout(r, 50))
+    pty.write("sleep 300 &\\r")
+    await new Promise((r) => setTimeout(r, 300))
+    await pty.kill()
+  `
+  const started = Date.now()
+  const done = await new Promise<{ code: number | null; signal: string | null }>((resolve) => {
+    const child = spawn(process.execPath, ["--input-type=module", "-e", script], { stdio: "ignore" })
+    const timer = setTimeout(() => {
+      if (child.pid) process.kill(child.pid, "SIGKILL")
+    }, 20_000)
+    child.on("exit", (code, signal) => {
+      clearTimeout(timer)
+      resolve({ code, signal })
+    })
+  })
+  assert.deepEqual(done, { code: 0, signal: null }, "el proceso terminó solo y sin error")
+  assert.ok(Date.now() - started < 15_000, "y rápido")
 })
 
 test("la shell va citada y el tamaño es un número", () => {

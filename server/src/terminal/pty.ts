@@ -153,16 +153,27 @@ export function spawnPty(opts: PtyOptions, platform: NodeJS.Platform = process.p
       return r ? parseSttyMode(r.stdout) : null
     },
     kill: async () => {
-      if (exited) return
       // Todo lo que cuelga de script: la shell, lo que corre en primer plano y los jobs de fondo
       // (cada uno en su grupo). Primero SIGHUP, como al cerrar una terminal; lo que quede, SIGKILL.
-      const tree = await processTree()
+      // Aunque `sh` ya haya salido, `cat` (en la Mac) puede seguir vivo con los pipes abiertos: por eso
+      // se corta también el grupo del hijo (es `detached`, su pid es el del grupo) y no se sale antes.
+      const tree = exited ? [] : await processTree()
       const pids = descendants(tree, child.pid!)
-      for (const pid of [...pids, child.pid!]) signal(pid, "SIGHUP")
-      await waitFor(() => exited && pids.every((p) => !alive(p)), 1500)
-      for (const pid of [...pids, child.pid!]) if (alive(pid)) signal(pid, "SIGKILL")
+      const all = () => [...pids, child.pid!]
+      const hup = (sig: NodeJS.Signals) => {
+        for (const pid of all()) signal(pid, sig)
+        signalGroup(child.pid!, sig)
+      }
+      hup("SIGHUP")
+      await waitFor(() => exited && pids.every((p) => !alive(p)) && !groupAlive(child.pid!), 1500)
+      hup("SIGKILL")
       // Hasta que los cosechen (un zombi todavía responde a kill 0).
-      await waitFor(() => exited && pids.every((p) => !alive(p)), 3000)
+      await waitFor(() => exited && pids.every((p) => !alive(p)) && !groupAlive(child.pid!), 3000)
+      // Pase lo que pase, nada de esto puede mantener vivo al proceso: se sueltan los pipes y el hijo.
+      child.stdin.destroy()
+      child.stdout.destroy()
+      child.stderr.destroy()
+      child.unref()
     },
     running: async () => {
       const where = await locate()
@@ -225,6 +236,8 @@ const signal = (pid: number, sig: NodeJS.Signals) => {
     // ya no está
   }
 }
+const signalGroup = (pgid: number, sig: NodeJS.Signals) => signal(-pgid, sig)
+const groupAlive = (pgid: number) => alive(-pgid)
 async function waitFor(ok: () => boolean, ms: number) {
   const until = Date.now() + ms
   while (!ok() && Date.now() < until) await new Promise((r) => setTimeout(r, 50))
