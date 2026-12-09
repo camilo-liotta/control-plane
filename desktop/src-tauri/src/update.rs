@@ -117,14 +117,39 @@ pub fn should_announce(already: Option<&str>, v: Version) -> bool {
     already.and_then(Version::parse) != Some(v)
 }
 
-/// A qué URL preguntar, o `None` si no se busca. En release, siempre la API de GitHub (la
-/// variable no cuenta); en desarrollo, solo si se define `CONTROL_PLANE_UPDATE_URL` (https, o
-/// http a esta máquina para probar).
+/// El respaldo: la API de GitHub (60 consultas por hora por IP sin token, compartidas con todo lo
+/// que salga de esa IP).
+pub fn api_url() -> String {
+    format!("https://api.github.com/repos/{OWNER}/{REPO}/releases/latest")
+}
+
+/// La versión que sale de la URL final de la redirección de `/releases/latest`
+/// (`…/releases/tag/vX.Y.Z`). En release tiene que ser de este repo en github.com (una
+/// redirección a otro lado es un error); en desarrollo se acepta cualquier host.
+pub fn parse_final_url(url: &str, debug: bool) -> Option<Version> {
+    let url = url.trim();
+    let tag = if debug {
+        url.rsplit_once("/releases/tag/")?.1
+    } else {
+        url.strip_prefix(&notes_url_prefix())?
+    };
+    if tag.is_empty() || tag.contains(['/', '?', '#']) {
+        return None;
+    }
+    Version::parse(tag)
+}
+
+fn notes_url_prefix() -> String {
+    format!("https://github.com/{OWNER}/{REPO}/releases/tag/")
+}
+
+/// A qué URL preguntar, o `None` si no se busca. En release, la página `/releases/latest` de
+/// GitHub, que redirige al último publicado y no tiene el límite de la API (la variable no
+/// cuenta). En desarrollo, solo si se define `CONTROL_PLANE_UPDATE_URL` (https, o http a esta
+/// máquina para probar): tiene que redirigir a `…/releases/tag/vX.Y.Z`, como la de GitHub.
 pub fn check_url(debug: bool, env_url: Option<&str>) -> Option<String> {
     if !debug {
-        return Some(format!(
-            "https://api.github.com/repos/{OWNER}/{REPO}/releases/latest"
-        ));
+        return Some(format!("https://github.com/{OWNER}/{REPO}/releases/latest"));
     }
     let u = env_url.map(str::trim).filter(|u| !u.is_empty())?;
     let local = ["http://127.0.0.1:", "http://localhost:"]
@@ -139,7 +164,41 @@ pub fn request_url(enabled: bool, debug: bool, env_url: Option<&str>) -> Option<
     enabled.then(|| check_url(debug, env_url)).flatten()
 }
 
-/// Los argumentos de `curl` para la consulta: sin cookies, sin nada tuyo, con límite de tiempo.
+/// Los argumentos de `curl` para seguir la redirección de `/releases/latest` sin bajar nada: solo
+/// imprime la URL final. Mismo límite de tiempo, mismo protocolo (también en las redirecciones),
+/// pocas redirecciones, sin cookies ni nada tuyo.
+pub fn curl_redirect_args(url: &str, app_version: &str) -> Vec<String> {
+    let proto = if url.starts_with("https://") {
+        "=https"
+    } else {
+        "=http,https"
+    };
+    [
+        "-fsSLI",
+        "-o",
+        "/dev/null",
+        "-w",
+        "%{url_effective}",
+        "--max-time",
+        "20",
+        "--max-redirs",
+        "5",
+        "--proto",
+        proto,
+        "--proto-redir",
+        proto,
+        "-A",
+    ]
+    .iter()
+    .map(|s| s.to_string())
+    .chain([
+        format!("control-plane-desktop/{app_version}"),
+        url.to_string(),
+    ])
+    .collect()
+}
+
+/// Los argumentos de `curl` para la consulta a la API: sin cookies, sin nada tuyo, con límite de tiempo.
 pub fn curl_args(url: &str, app_version: &str) -> Vec<String> {
     let proto = if url.starts_with("https://") {
         "=https"
@@ -411,9 +470,48 @@ fn current_version<R: Runtime>(app: &AppHandle<R>) -> Version {
 }
 
 /// Lo último publicado según GitHub (o el server de prueba).
-fn fetch_latest(url: &str, current: Version) -> Result<Option<Version>, String> {
+///
+/// Primero la redirección de `/releases/latest` (sin límite de consultas). Si falla por algo que no
+/// es la red, se prueba la API (solo en release). Sin conexión no se insiste.
+fn fetch_latest(url: &str, current: Version, debug: bool) -> Result<Option<Version>, String> {
+    let app_version = current.to_string();
+    let fail = match fetch_redirect(url, &app_version, debug) {
+        Ok(v) => return Ok(Some(v)),
+        Err(f) => f,
+    };
+    // En desarrollo no hay respaldo, y sin conexión la API tampoco va a contestar.
+    if debug || matches!(fail, Fail::Curl(Some(6 | 7))) {
+        return Err(match fail {
+            Fail::Curl(code) => curl_failure(code),
+            Fail::Other(m) => m,
+        });
+    }
+    fetch_api(&api_url(), &app_version)
+}
+
+enum Fail {
+    Curl(Option<i32>),
+    Other(String),
+}
+
+fn fetch_redirect(url: &str, app_version: &str, debug: bool) -> Result<Version, Fail> {
     let out = Command::new(CURL)
-        .args(curl_args(url, &current.to_string()))
+        .args(curl_redirect_args(url, app_version))
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .map_err(|e| Fail::Other(format!("No se pudo ejecutar curl: {e}.")))?;
+    if !out.status.success() {
+        return Err(Fail::Curl(out.status.code()));
+    }
+    parse_final_url(&String::from_utf8_lossy(&out.stdout), debug).ok_or_else(|| {
+        Fail::Other("La respuesta de GitHub no trae una versión que entienda.".into())
+    })
+}
+
+fn fetch_api(url: &str, app_version: &str) -> Result<Option<Version>, String> {
+    let out = Command::new(CURL)
+        .args(curl_args(url, app_version))
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -434,7 +532,7 @@ fn lookup<R: Runtime>(app: &AppHandle<R>, status: &Mutex<Status>, enabled: bool)
         return Checked::Off;
     };
     let current = current_version(app);
-    let found = checked(current, fetch_latest(&url, current));
+    let found = checked(current, fetch_latest(&url, current, cfg!(debug_assertions)));
     if let Checked::Newer(v) = found {
         {
             let mut st = status.lock().unwrap();
@@ -1040,8 +1138,12 @@ mod tests {
 
     #[test]
     fn where_to_ask() {
-        let api = "https://api.github.com/repos/camilo-liotta/control-plane/releases/latest";
+        let api = "https://github.com/camilo-liotta/control-plane/releases/latest";
         assert_eq!(check_url(false, None).as_deref(), Some(api));
+        assert_eq!(
+            api_url(),
+            "https://api.github.com/repos/camilo-liotta/control-plane/releases/latest"
+        );
         // En desarrollo, nada sin la variable.
         assert_eq!(check_url(true, None), None);
         assert_eq!(check_url(true, Some("  ")), None);
@@ -1061,6 +1163,67 @@ mod tests {
         // http solo a esta máquina.
         assert_eq!(check_url(true, Some("http://evil.example/latest")), None);
         assert_eq!(check_url(true, Some("file:///etc/passwd")), None);
+    }
+
+    #[test]
+    fn the_version_comes_from_the_final_url() {
+        let base = "https://github.com/camilo-liotta/control-plane/releases/tag/";
+        let ok = |t: &str| parse_final_url(&format!("{base}{t}"), false);
+        assert_eq!(ok("v0.10.0"), Some(Version(0, 10, 0)));
+        assert_eq!(ok("0.10.0"), Some(Version(0, 10, 0)));
+        assert_eq!(
+            parse_final_url(&format!("{base}v1.2.3\n"), false),
+            Some(Version(1, 2, 3))
+        );
+        for bad in [
+            "v0.10.0-rc.1",
+            "v0.10",
+            "v1.2.3/",
+            "v1.2.3?x=1",
+            "v1.2.3#a",
+            "",
+            "latest",
+            "v01.2.3",
+        ] {
+            assert_eq!(ok(bad), None, "{bad}");
+        }
+        // No es la página de un tag, o es de otro lado.
+        for bad in [
+            "https://github.com/camilo-liotta/control-plane/releases/latest",
+            "https://github.com/camilo-liotta/control-plane/releases",
+            "https://github.com/otro/repo/releases/tag/v9.9.9",
+            "https://evil.example/camilo-liotta/control-plane/releases/tag/v9.9.9",
+            "http://github.com/camilo-liotta/control-plane/releases/tag/v9.9.9",
+            "https://github.com/login?return_to=/releases/tag/v9.9.9",
+            "",
+        ] {
+            assert_eq!(parse_final_url(bad, false), None, "{bad}");
+        }
+        // En desarrollo, el server de prueba puede estar en cualquier host.
+        assert_eq!(
+            parse_final_url("http://127.0.0.1:4739/x/releases/tag/v9.9.9", true),
+            Some(Version(9, 9, 9))
+        );
+        assert_eq!(parse_final_url("http://127.0.0.1:4739/latest", true), None);
+    }
+
+    #[test]
+    fn curl_follows_the_redirect_only_and_prints_the_final_url() {
+        let a = curl_redirect_args("https://github.com/o/r/releases/latest", "0.10.0");
+        let has = |s: &str| a.iter().any(|x| x == s);
+        assert!(has("-fsSLI") && has("-o") && has("/dev/null"));
+        assert!(has("%{url_effective}") && has("--max-redirs") && has("5"));
+        assert!(has("--max-time") && has("20"));
+        // https también en las redirecciones.
+        let i = a.iter().position(|x| x == "--proto-redir").unwrap();
+        assert_eq!(a[i + 1], "=https");
+        let i = a.iter().position(|x| x == "--proto").unwrap();
+        assert_eq!(a[i + 1], "=https");
+        assert!(has("control-plane-desktop/0.10.0"));
+        assert_eq!(a.last().unwrap(), "https://github.com/o/r/releases/latest");
+        let l = curl_redirect_args("http://127.0.0.1:4739/latest", "0.10.0");
+        let i = l.iter().position(|x| x == "--proto-redir").unwrap();
+        assert_eq!(l[i + 1], "=http,https");
     }
 
     #[test]
@@ -1170,5 +1333,34 @@ mod tests {
         assert!(req.starts_with("GET /latest "));
         assert!(req.contains("User-Agent: control-plane-desktop/0.1.0"));
         assert!(!req.to_ascii_lowercase().contains("cookie"));
+    }
+
+    #[test]
+    fn follows_a_local_redirect_with_a_head() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let mut reqs = vec![];
+            for _ in 0..2 {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 4096];
+                let n = s.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let resp = if req.starts_with("HEAD /latest ") {
+                    format!("HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/o/r/releases/tag/v9.0.0\r\nContent-Length: 0\r\n\r\n")
+                } else {
+                    "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".to_string()
+                };
+                let _ = s.write_all(resp.as_bytes());
+                reqs.push(req);
+            }
+            reqs
+        });
+        let url = check_url(true, Some(&format!("http://127.0.0.1:{port}/latest"))).unwrap();
+        let v = fetch_redirect(&url, "0.1.0", true).ok().unwrap();
+        assert_eq!(v, Version(9, 0, 0));
+        let reqs = server.join().unwrap();
+        assert!(reqs[0].contains("User-Agent: control-plane-desktop/0.1.0"));
+        assert!(!reqs[0].to_ascii_lowercase().contains("cookie"));
     }
 }

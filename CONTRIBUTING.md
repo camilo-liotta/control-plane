@@ -76,7 +76,7 @@ Puertos y datos en la app de desarrollo:
 
   Con un `HOME` temporal, la shell de login no ve tu nvm: poné en ese `HOME` un `.bash_profile` que lo cargue (o usá el Claude falso y un Node del sistema). Al final, cerrá la app con `--quit --keep-server` dentro del mismo bus y cortá el server por su pid.
 - Para probar las actualizaciones sin GitHub, la app de desarrollo acepta dos variables, solo para pruebas:
-  - `CONTROL_PLANE_UPDATE_URL`: a dónde preguntar por el último release, en lugar de la API de GitHub (https, o `http://127.0.0.1:<puerto>`). Sin ella, la app de desarrollo no busca nada. Por ejemplo, un server local que conteste `{"tag_name":"v9.9.9","draft":false,"prerelease":false}`.
+  - `CONTROL_PLANE_UPDATE_URL`: a dónde preguntar por el último release, en lugar de `github.com/…/releases/latest` (https, o `http://127.0.0.1:<puerto>`). Sin ella, la app de desarrollo no busca nada. Tiene que redirigir (302) a `…/releases/tag/vX.Y.Z`, como GitHub; la app de release usa esa página y, si falla, la API.
   - `CONTROL_PLANE_UPDATE_SCRIPT`: el instalador que lanza **Actualizar**, en lugar de `desktop/scripts/get.sh`. Lo recibe como `--version X.Y.Z --app-pid <pid> [--appimage <ruta> | --mac-app <ruta>]`, en su propia sesión.
   - `get.sh --from <carpeta> --dry-run` prueba los pasos del instalador con archivos locales y su `SHA256SUMS`.
   - Dentro de `dbus-run-session` no hay demonio de avisos ni barra de arriba de GNOME (el ícono no se ve). El menú se puede manejar igual por D-Bus (`com.canonical.dbusmenu`). Para ver los avisos, levantá un demonio de prueba en ese bus que anote los `Notify`.
