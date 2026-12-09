@@ -186,6 +186,14 @@ Si el server se cae:
 
 - **Si no se ve el ícono** (GNOME sin la extensión AppIndicator): no habría cómo volver a la ventana ni cómo salir, así que cerrar la ventana es **Salir**, con lo que diga **Al salir**. Si pregunta, el diálogo lo explica. La app se da cuenta por D-Bus: no hay `StatusNotifierWatcher`, o no hay quien muestre los íconos.
 
+### Transparencia
+
+En la Mac y en Linux, el lienzo de la app (la barra lateral y el marco alrededor del panel) se ve translúcido; el panel principal (el chat, el tablero) queda opaco. Se apaga y se prende en **Ajustes → Transparencia** (viene prendida), o con `translucency` en `settings.json`.
+
+- **Mac**: material de barra lateral del sistema (vibrancy). Sigue el estado de la ventana (activa o no) y el tema que elegís en la app, y se aplica al toque. Si activás **Reducir transparencia** en Accesibilidad, el sistema lo vuelve opaco.
+- **Linux**: ventana transparente, **sin desenfoque**: GNOME no tiene cómo desenfocar lo que hay detrás de una app. Para sumarlo, la extensión [Blur my Shell](https://extensions.gnome.com/extension/3193/blur-my-shell/) → *Aplicaciones* → agregá `control-plane-desktop`. Funciona con la ventana en X11 (AppImage) y en Wayland (.deb). Un cambio del ajuste se aplica al reabrir la app si estaba apagado al abrirla (la ventana no se puede hacer transparente después de creada); apagarlo anda al toque.
+- **Windows**: sin transparencia.
+
 ### Salir
 
 Con menú del ícono → Salir, <kbd>⌘</kbd> + <kbd>Q</kbd> en la Mac, o `--quit` desde una terminal en Linux: `control-plane-desktop --quit` si la instalaste con el `.deb`, o el propio `.AppImage` con `--quit`:
@@ -273,6 +281,7 @@ Cuando algo no anda, la ventana lo dice y ofrece qué hacer. Las pantallas usan 
   - `checkUpdates`: buscar versiones nuevas (lo mismo que **Buscar actualizaciones**). `updateNotified`: la última de la que ya avisó.
   - `nodePath`: el `node` a usar. Lo guarda **Elegir node…**.
   - `claudePath`: el `claude` a usar (le gana a `CLAUDE_BIN`). Lo guarda **Elegir Claude Code…**.
+  - `translucency`: la transparencia de la ventana (lo mismo que **Ajustes → Transparencia**; prendida en Mac y Linux, apagada en Windows).
   - `closeHintShown`: ya mostró el aviso de la primera vez que cerrás la ventana.
   - `importEnv`: variables extra que se traen de tu shell (ver abajo).
 
