@@ -352,7 +352,16 @@ describe("modo AFK", () => {
     let last = ""
     let stable = 0
     for (let i = 0; i < 400 && stable < 4; i++) {
-      const pending = i < 80 && Boolean(db.getProject(projectId)?.afk) && db.listDrafts({ projectId, states: ["ready"] }).some((d) => !d.hold)
+      // Una propuesta que crea una sesión queda "sent" (con dueño y todo) mientras la sesión se crea, y ahí la firma no
+      // cambia hasta que termina: con la máquina cargada eso pasaba de los 100 ms de estabilidad. Se espera a que
+      // cada una tenga su sesión (y, si es un plan, que haya arrancado).
+      const unfinished = () =>
+        db.listDrafts({ projectId, states: ["sent"] }).some((d) => {
+          if (d.kind === "plan") return d.planState === null
+          if (d.kind === "session") return !db.listSessions().some((s) => s.name === (d.newSession?.name ?? "").toUpperCase())
+          return false
+        })
+      const pending = i < 160 && Boolean(db.getProject(projectId)?.afk) && (db.listDrafts({ projectId, states: ["ready"] }).some((d) => !d.hold) || unfinished())
       const sig = signature()
       stable = !pending && sig === last ? stable + 1 : 0
       last = sig
