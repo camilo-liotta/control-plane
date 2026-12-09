@@ -1,7 +1,6 @@
 import assert from "node:assert/strict"
 import { execFile, spawn, type ChildProcess } from "node:child_process"
 import fs from "node:fs"
-import net from "node:net"
 import os from "node:os"
 import path from "node:path"
 import { after, before, describe, it } from "node:test"
@@ -10,21 +9,10 @@ import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 
 import { writeFakeClaude } from "./fake-claude.ts"
+import { freePort } from "./ports.ts"
 
 const serverDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..")
 
-/** Primer puerto libre del rango de pruebas del bundle. */
-async function freePort(): Promise<number> {
-  for (let port = 4720; port <= 4729; port++) {
-    const free = await new Promise<boolean>((resolve) => {
-      const srv = net.createServer()
-      srv.once("error", () => resolve(false))
-      srv.listen(port, "127.0.0.1", () => srv.close(() => resolve(true)))
-    })
-    if (free) return port
-  }
-  throw new Error("No hay puertos libres entre 4720 y 4729")
-}
 
 describe("el server empaquetado", () => {
   // Fuera del repo: así Node no puede resolver nada desde el node_modules del repo.

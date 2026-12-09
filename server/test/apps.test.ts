@@ -15,17 +15,9 @@ import { registerMcp } from "../src/mcp.ts"
 import type { Orchestration } from "../src/orchestration.ts"
 import { Restart, RESUME_FILE } from "../src/restart.ts"
 import type { SessionManager } from "../src/sessions.ts"
+import { freePorts } from "./ports.ts"
 import type { AppStatus, ServerMessage } from "../src/shared/types.ts"
 
-/** Puertos libres que elige el sistema, distintos entre sí (abiertos a la vez y cerrados juntos). */
-async function freePorts(n: number): Promise<number[]> {
-  const servers = await Promise.all(
-    Array.from({ length: n }, () => new Promise<net.Server>((resolve) => { const s = net.createServer(); s.listen(0, "127.0.0.1", () => resolve(s)) }))
-  )
-  const ports = servers.map((s) => (s.address() as net.AddressInfo).port)
-  await Promise.all(servers.map((s) => new Promise((r) => s.close(r))))
-  return ports
-}
 // Así no chocan con lo que tengan levantado otras sesiones o bancos de prueba.
 const [PORT_A, PORT_B, PORT_C, PORT_D] = await freePorts(4)
 
