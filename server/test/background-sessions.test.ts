@@ -48,7 +48,7 @@ describe("tareas en segundo plano de una sesión (con el Claude falso)", () => {
       runRoot: tmpRunRoot(),
       launchFor: () => ({ protocol: "", orchestratorCanEdit: false, model: null, effort: null, env: { CLAUDE_CONFIG_DIR: dir, TMPDIR: tmpRoot, FAKE_LOG_CONTROL: controlLog }, bin, accountId: "acc" }),
       accountIdFor: () => "acc",
-      meta: { version: "test", claudeVersion: null, models: [], account: null, homeDir: dir },
+      meta: { version: "test", claudeVersion: null, models: {}, account: null, homeDir: dir },
     })
     managers.push(m)
     return m

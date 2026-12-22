@@ -134,7 +134,7 @@ function PlanProgress({ steps, className }: { steps: PlanStep[]; className?: str
  * se cambian los pasos; enviado, avanza solo y se puede pausar, reanudar o cancelar.
  */
 export function PlanCard({ draft, compact = false, bare = false, className }: { draft: Draft; compact?: boolean; bare?: boolean; className?: string }) {
-  const models = useModels()
+  const models = useModels(draft.projectId)
   const target = useStore((s) => (draft.targetSessionId ? s.sessions[draft.targetSessionId] : undefined))
   const original = useStore((s) => (draft.revises ? s.drafts[draft.revises] : undefined))
   const revision = useStore((s) => Object.values(s.drafts).find((d) => d.revises === draft.id && (d.state === "ready" || d.state === "staged")))
@@ -330,6 +330,7 @@ export function PlanCard({ draft, compact = false, bare = false, className }: { 
           {steps.map((step, i) => (
             <StepRow
               key={keys[i] ?? i}
+              projectId={draft.projectId}
               index={i}
               step={step}
               live={draft.steps[i]}
@@ -443,6 +444,7 @@ export function PlanCard({ draft, compact = false, bare = false, className }: { 
 
 /** Un paso: título, modelo, si empieza de cero y, desplegado, el prompt y lo que reportó. */
 function StepRow({
+  projectId,
   index,
   step,
   live,
@@ -458,6 +460,7 @@ function StepRow({
   onChange,
   onRemove,
 }: {
+  projectId: string
   index: number
   step: PlanStepEdit
   /** El paso como está en el server (estado y resultado). */
@@ -529,6 +532,7 @@ function StepRow({
           </div>
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             <ModelPill
+              projectId={projectId}
               model={step.model}
               effort={step.effort}
               fallback={fallback}
@@ -652,7 +656,7 @@ export function usePlanLink(draft: Draft | undefined): { href: string; onClick?:
  * No muestra nada si la sesión no está en un plan.
  */
 export function SessionPlanLine({ session, className }: { session: Session; className?: string }) {
-  const models = useModels()
+  const models = useModels(session.projectId)
   const draft = useSessionPlan(session.id)
   const fallback = useSessionModelName(session.projectId, session)
   const link = usePlanLink(draft)
@@ -722,7 +726,7 @@ export function ProjectPlans({ projectId }: { projectId: string }) {
 }
 
 function PlanRow({ draft, open, onToggle }: { draft: Draft; open: boolean; onToggle: () => void }) {
-  const models = useModels()
+  const models = useModels(draft.projectId)
   const target = useStore((s) => (draft.targetSessionId ? s.sessions[draft.targetSessionId] : undefined))
   const fallback = useSessionModelName(draft.projectId, target)
   const view = planView(draft, target)

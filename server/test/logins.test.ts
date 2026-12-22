@@ -36,7 +36,7 @@ class FakeSessions extends EventEmitter {
   statuses = new Map<string, SessionStatus>()
   sent: { id: string; text: string; opts: SendOptions }[] = []
   events: { id: string; event: TimelineEvent }[] = []
-  meta = { models: MODELS }
+  meta = { models: { acc: MODELS } }
   db: Db
   constructor(db: Db) {
     super()
@@ -141,7 +141,7 @@ describe("logins: pedidos desde el chat y propuestas frenadas", () => {
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "cp-logins-"))
     db = new Db(path.join(dir, "test.db"))
-    db.insertProject({ id: projectId, name: "Demo", repoPath: "/tmp", settings: { ...defaultSettings, batchWindowSec: 0.05 }, accountId: null, createdAt: Date.now(), archivedAt: null })
+    db.insertProject({ id: projectId, name: "Demo", repoPath: "/tmp", settings: { ...defaultSettings, batchWindowSec: 0.05 }, accountId: "acc", createdAt: Date.now(), archivedAt: null })
     orq = session(projectId, "ORQ", "orchestrator")
     w = session(projectId, "BACKEND", "worker")
     db.insertSession(orq)

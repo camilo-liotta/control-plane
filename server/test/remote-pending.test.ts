@@ -28,7 +28,7 @@ describe("sessions.pendingPermission (R6.1): la herramienta sale del pedido de l
       runRoot: tmpRunRoot(),
       launchFor: () => ({ protocol: "", orchestratorCanEdit: false, model: null, effort: null, env: {}, bin: "x", accountId: "acc" }),
       accountIdFor: () => "acc",
-      meta: { version: "test", claudeVersion: null, models: [], account: null, homeDir: dir },
+      meta: { version: "test", claudeVersion: null, models: {}, account: null, homeDir: dir },
     })
     runtimes().set("s1", {
       pendingControl: new Map([

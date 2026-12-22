@@ -26,19 +26,24 @@ import { useModels } from "@/lib/store"
 const DEFAULT = "__default"
 
 export function ModelSelect({
+  projectId,
   value,
   onChange,
   placeholder = "El de tu configuración",
   id,
   "aria-label": ariaLabel,
 }: {
+  /** De qué proyecto es: el catálogo es el de su cuenta. */
+  projectId: string
   value: string | null
   onChange: (v: string | null) => void
   placeholder?: string
   id?: string
   "aria-label"?: string
 }) {
-  const models = useModels()
+  const models = useModels(projectId)
+  // Lo elegido que el catálogo de la cuenta no trae (o todavía no llegó) se ve igual.
+  const missing = value && !models.some((m) => m.value === value) ? value : null
   return (
     <Select value={value ?? DEFAULT} onValueChange={(v) => onChange(v === DEFAULT ? null : v)}>
       <SelectTrigger id={id} aria-label={ariaLabel} className="w-full">
@@ -46,6 +51,7 @@ export function ModelSelect({
       </SelectTrigger>
       <SelectContent>
         <SelectItem value={DEFAULT}>{placeholder}</SelectItem>
+        {missing && <SelectItem value={missing}>{modelName(models, missing)}</SelectItem>}
         {models
           .filter((m) => m.value !== "default")
           .map((m) => (
@@ -108,7 +114,7 @@ export function NewSessionDialog({
   const [effort, setEffort] = useState<string | null>(null)
   const [worktree, setWorktree] = useState(false)
   const [creating, setCreating] = useState(false)
-  const models = useModels()
+  const models = useModels(project?.id)
 
   useEffect(() => {
     if (open) {
@@ -210,7 +216,7 @@ export function NewSessionDialog({
             <div className="grid gap-4 sm:grid-cols-[1.4fr_1fr]">
               <Field>
                 <FieldLabel htmlFor="session-model">Modelo</FieldLabel>
-                <ModelSelect
+                <ModelSelect projectId={project.id}
                   id="session-model"
                   value={model}
                   onChange={(v) => {

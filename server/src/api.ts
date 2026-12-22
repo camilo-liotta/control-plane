@@ -5,6 +5,7 @@ import path from "node:path"
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify"
 
 import type { Accounts } from "./accounts.ts"
+import type { ModelCatalog } from "./model-catalog.ts"
 import type { Apps } from "./apps.ts"
 import { toRef, type AttachmentStore } from "./attachments.ts"
 import { readSettings, writeSetting } from "./claude/config-settings.ts"
@@ -39,6 +40,8 @@ import { errorMessage, now, sanitizeSessionName, shortId, slug } from "./util.ts
 export interface Deps {
   db: Db
   hub: Hub
+  /** Refresca los modelos de una cuenta (los tests que no lo necesitan no lo pasan). */
+  catalogs?: Pick<ModelCatalog, "refresh">
   sessions: SessionManager
   orchestration: Orchestration
   afk: Afk
@@ -263,7 +266,11 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
   app.get<{ Querystring: { refresh?: string } }>("/api/accounts", (req, reply) =>
     guard(reply, async () => {
       const list = accounts.list()
-      if (req.query.refresh) await Promise.all(list.map((a) => accounts.authStatus(a, true)))
+      if (req.query.refresh) {
+        await Promise.all(list.map((a) => accounts.authStatus(a, true)))
+        // "Volver a verificar los logins": también sirve para un login hecho desde la terminal.
+        for (const a of list) void deps.catalogs?.refresh(a.id)
+      }
       return list.map((a) => accounts.view(a, sessions.usageFor(a.id), sessions.limitFor(a.id)))
     })
   )
@@ -286,6 +293,7 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
       const rec = accounts.create(req.body)
       await accounts.authStatus(rec, true)
       broadcastAccount(rec.id)
+      void deps.catalogs?.refresh(rec.id)
       return accounts.view(rec, null)
     })
   )
@@ -296,6 +304,8 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
       accounts.update(a.id, req.body ?? {})
       if (req.body?.bin !== undefined) await accounts.authStatus(accounts.get(a.id)!, true)
       broadcastAccount(a.id)
+      // Otro binario, otro catálogo.
+      if (req.body?.bin !== undefined) void deps.catalogs?.refresh(a.id)
       return accounts.view(accounts.get(a.id)!, sessions.usageFor(a.id), sessions.limitFor(a.id))
     })
   )
@@ -303,6 +313,7 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
   app.delete<{ Params: { id: string } }>("/api/accounts/:id", (req, reply) =>
     guard(reply, () => {
       accounts.remove(req.params.id)
+      sessions.forgetModels(req.params.id)
       deps.hub.broadcast({ type: "account_removed", id: req.params.id })
     })
   )
@@ -311,13 +322,13 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
   app.get<{ Params: { id: string } }>("/api/accounts/:id/settings", (req, reply) =>
     guard(reply, () => {
       const files = settingsFiles(req.params.id)
-      return { files, items: readSettings(files, sessions.meta.models) }
+      return { files, items: readSettings(files, sessions.modelsFor(req.params.id)) }
     })
   )
 
   app.patch<{ Params: { id: string }; Body: { key: string; value: ClaudeSettingValue } }>(
     "/api/accounts/:id/settings",
-    (req, reply) => guard(reply, () => writeSetting(settingsFiles(req.params.id), req.body.key, req.body.value, sessions.meta.models))
+    (req, reply) => guard(reply, () => writeSetting(settingsFiles(req.params.id), req.body.key, req.body.value, sessions.modelsFor(req.params.id)))
   )
 
   const requireSession = (id: string) => {
@@ -420,7 +431,7 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
           settings.compactWaitMin = Math.min(45, Math.max(1, Math.round(Number(settings.compactWaitMin) || defaultSettings.compactWaitMin)))
           // El de los workers se valida contra el catálogo; null = igual que el del proyecto.
           const worker = checkModelChoice(
-            sessions.meta.models,
+            sessions.modelsFor(accounts.forProject(p.id).id),
             settings.workerModel ?? null,
             settings.workerEffort ?? null,
             settings.workerModel ?? settings.defaultModel ?? null

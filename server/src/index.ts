@@ -25,8 +25,9 @@ import { localOnly } from "./http.ts"
 import { acquireLock, LockError } from "./lock.ts"
 import { Restart, resumeSummary } from "./restart.ts"
 import { sessionChoice } from "./shared/models.ts"
-import type { ExternalSession, Meta } from "./shared/types.ts"
+import type { ExternalSession } from "./shared/types.ts"
 import { Hub } from "./hub.ts"
+import { ModelCatalog, readCatalogs, writeCatalogs } from "./model-catalog.ts"
 import { Terminals } from "./terminal/manager.ts"
 import { Afk } from "./afk.ts"
 import { UsageLimits } from "./limit.ts"
@@ -77,14 +78,9 @@ async function main() {
   await accounts.ensureDefault()
   const baseUrl = `http://${config.host}:${config.port}`
 
-  // Modelos de la última sesión que arrancó: sirven apenas levanta el server.
+  // El catálogo de modelos de cada cuenta, guardado: sirve apenas levanta el server (después se refresca).
   const metaFile = path.join(config.home, "meta.json")
-  let saved: Partial<Pick<Meta, "models">> = {}
-  try {
-    saved = JSON.parse(fs.readFileSync(metaFile, "utf8")) as typeof saved
-  } catch {
-    saved = {}
-  }
+  const savedModels = readCatalogs(metaFile)
 
   const launchFor = (s: SessionRecord) => {
     const project = db.getProject(s.projectId)
@@ -140,7 +136,7 @@ async function main() {
       version,
       repoUrl,
       claudeVersion: cliVersion,
-      models: Array.isArray(saved.models) ? saved.models : [],
+      models: savedModels,
       account: null,
       homeDir: os.homedir(),
     },
@@ -167,9 +163,9 @@ async function main() {
   })
   sessions.on("meta", (meta) => {
     try {
-      fs.writeFileSync(metaFile, JSON.stringify({ models: meta.models }, null, 2))
+      writeCatalogs(metaFile, meta.models)
     } catch {
-      // no es grave: se vuelve a completar con la próxima sesión
+      // no es grave: se vuelve a completar en el próximo arranque
     }
   })
   sessions.on("account_info", (accountId, info) => {
@@ -177,9 +173,13 @@ async function main() {
     const a = accounts.get(accountId)
     if (a) hub.broadcast({ type: "account", account: accounts.view(a, sessions.usageFor(a.id), sessions.limitFor(a.id)) })
   })
-  // El login de cada cuenta se consulta en segundo plano al arrancar.
+  const catalogs = new ModelCatalog({ accounts, sessions, cwd: config.home })
+  // El login de cada cuenta se consulta en segundo plano al arrancar, y con él, sus modelos.
   for (const a of accounts.list()) {
-    void accounts.authStatus(a).then(() => hub.broadcast({ type: "account", account: accounts.view(a, sessions.usageFor(a.id), sessions.limitFor(a.id)) }))
+    void accounts.authStatus(a).then(() => {
+      hub.broadcast({ type: "account", account: accounts.view(a, sessions.usageFor(a.id), sessions.limitFor(a.id)) })
+      return catalogs.refresh(a.id)
+    })
   }
 
   // Cada tanto se mira qué conversaciones del dashboard están abiertas en una terminal, para avisarlo.
@@ -234,7 +234,10 @@ async function main() {
       if (a) hub.broadcast({ type: "account", account: accounts.view(a, sessions.usageFor(a.id), sessions.limitFor(a.id)) })
     },
     resumeEnabled: (): boolean => limits.settings().resumeOnRenewal,
-    onRestored: (id) => limits.onLoginBack(id),
+    onRestored: (id) => {
+      limits.onLoginBack(id)
+      void catalogs.refresh(id)
+    },
     ...(process.env.CONTROL_PLANE_LIMIT_FAST === "1" ? { pollMs: 400, gapMs: 300 } : {}),
   })
   const compaction = new Compaction({
@@ -272,6 +275,10 @@ async function main() {
   const secretRequests = new SecretRequests({ db, hub, sessions })
   // Un login de Claude Code que termina (bien o mal): se consulta de nuevo la cuenta y, si volvió, las sesiones frenadas siguen.
   clis.onLoginDone((job) => void loginWatch.onLoginJob(job))
+  // Con un login nuevo puede cambiar qué modelos ofrece la cuenta.
+  clis.onLoginDone((job) => {
+    if (job.cliId === "claude" && job.accountId && job.status === "done") void catalogs.refresh(job.accountId)
+  })
   // Los entornos toman la URL de su app levantada; si la app se borra, quedan con la suya.
   const apps: Apps = new Apps({ db, hub, home: config.home, onRemove: (a) => environments.appRemoved(a.projectId) })
   const appView = (id: string) => {
@@ -279,7 +286,7 @@ async function main() {
     return a ? apps.view(a) : null
   }
   const environments = new Environments({ db, hub, sessions, app: appView })
-  const deps = { db, hub, sessions, orchestration, afk, attachments, accounts, compaction, tools, overview: new Overview(db), skillMarket, clis, tasks, logins, secretRequests, environments, editor: new Editor({ home: config.home }), apps }
+  const deps = { db, hub, sessions, catalogs, orchestration, afk, attachments, accounts, compaction, tools, overview: new Overview(db), skillMarket, clis, tasks, logins, secretRequests, environments, editor: new Editor({ home: config.home }), apps }
   // `remote` se crea más abajo: se lee recién al armar cada resumen.
   hub.setSummary(() => desktopSummary({ ...deps, remote: () => remote.control.active }))
 

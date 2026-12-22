@@ -8,10 +8,10 @@ import { Plans, type StepInput } from "./plans.ts"
 import { formatDraftLine, withSubagents } from "./prompts.ts"
 import { LimitedError } from "./limit.ts"
 import type { SendOptions, SessionManager, TurnEndInfo } from "./sessions.ts"
-import { checkModelChoice, choiceLabel, findModel, sessionChoice } from "./shared/models.ts"
+import { catalogOf, checkModelChoice, choiceLabel, findModel, sessionChoice } from "./shared/models.ts"
 import { describeBlock, LoginBlockedError, type LoginHook } from "./logins.ts"
 import { refLink } from "./shared/refs.ts"
-import type { BatchProjectMessage, Draft, LoginNeed, Project, ProjectMessage, Report, ReportStatus, ReviewState, SessionStatus, SubagentSpec } from "./shared/types.ts"
+import type { BatchProjectMessage, Draft, LoginNeed, ModelOption, Project, ProjectMessage, Report, ReportStatus, ReviewState, SessionStatus, SubagentSpec } from "./shared/types.ts"
 import { errorMessage, now, sanitizeSessionName, shortId } from "./util.ts"
 
 const STATUS_LABEL: Record<ReportStatus, string> = {
@@ -54,10 +54,12 @@ function batchMessage(m: ProjectMessage): BatchProjectMessage {
   return { id: m.id, fromProjectId: m.fromProjectId, fromProjectName: m.fromProjectName, text: m.text, replyTo: m.replyTo }
 }
 
-const SUBAGENT_MODELS = new Set(["haiku", "sonnet", "opus", "fable"])
-
-/** Normaliza los subagentes que llegan de la orquestadora o de tus ediciones. */
-export function normalizeSubagents(raw: unknown): SubagentSpec[] {
+/**
+ * Normaliza los subagentes que llegan de la orquestadora o de tus ediciones. El modelo tiene que estar en el
+ * catálogo de la cuenta (sin catálogo, pasa tal cual). Con `strict`, uno que no está es un error (así la
+ * orquestadora se corrige); sin él, el subagente queda con el del worker.
+ */
+export function normalizeSubagents(raw: unknown, models: ModelOption[] = [], strict = false): SubagentSpec[] {
   if (!Array.isArray(raw)) return []
   return raw.slice(0, 12).map((item, i) => {
     const s = (item ?? {}) as Record<string, unknown>
@@ -67,7 +69,12 @@ export function normalizeSubagents(raw: unknown): SubagentSpec[] {
       : typeof s.rules === "string"
         ? s.rules.split("\n").map((r) => r.trim()).filter(Boolean)
         : []
-    const model = typeof s.model === "string" && SUBAGENT_MODELS.has(s.model) ? s.model : null
+    const wanted = (typeof s.model === "string" && s.model.trim()) || null
+    const model = wanted && (!models.length || findModel(models, wanted)) ? wanted : null
+    if (strict && wanted && !model) {
+      const values = models.filter((m) => m.value !== "default").map((m) => m.value)
+      throw new Error(`No existe el modelo "${wanted}" para el subagente ${name}. Modelos: ${values.join(", ")}. O sacá model para que use el del worker.`)
+    }
     return {
       name,
       role: String(s.role ?? "").trim(),
@@ -211,6 +218,12 @@ export class Orchestration {
     for (const d of open) if (d.state === "ready" && !d.hold && !d.blockedBy.length && d.updatedAt >= afk.since && !this.autoTried.has(d.id)) void this.sendAuto(d)
   }
 
+  /** El catálogo de modelos de la cuenta del proyecto. */
+  catalogFor(projectId: string): ModelOption[] {
+    const accountId = this.accounts?.forProject(projectId).id ?? this.db.getProject(projectId)?.accountId
+    return catalogOf(this.sessions.meta.models, accountId)
+  }
+
   private broadcastReport(id: string) {
     const r = this.db.getReport(id)
     if (r) this.hub.broadcast({ type: "report", report: this.reportView(r) })
@@ -255,15 +268,16 @@ export class Orchestration {
   ) {
     const wanted = model?.trim() || null
     const level = effort?.trim() || null
-    const option = wanted ? findModel(this.sessions.meta.models, wanted) : undefined
+    const models = this.catalogFor(where.projectId)
+    const option = wanted ? findModel(models, wanted) : undefined
     // Un modelo sin niveles de esfuerzo (haiku) no necesita effort.
     // (Un modelo que el catálogo no conoce lo rechaza checkChoice, con la lista de los que hay.)
-    const needsEffort = !wanted ? true : option ? !option.efforts || option.efforts.length > 0 : this.sessions.meta.models.length === 0
+    const needsEffort = !wanted ? true : option ? !option.efforts || option.efforts.length > 0 : models.length === 0
     const missing = [!wanted && "model", !level && needsEffort && "effort"].filter(Boolean) as string[]
     if (!missing.length) return
     const current = where.target ? this.effectiveModel(where.target) : this.newWorkerModel(where.projectId)
     const currentEffort = where.target ? this.effectiveEffort(where.target) : null
-    const label = choiceLabel(this.sessions.meta.models, current, currentEffort) || "el modelo por defecto"
+    const label = choiceLabel(models, current, currentEffort) || "el modelo por defecto"
     const subject = where.target ? `La sesión ${where.target.name} está con ${label}` : `Una sesión nueva arranca con ${label}`
     throw new Error(
       `Falta ${missing.join(" y ")}. ${subject}. Elegí según el trabajo: sonnet (medium o high) para implementar un pedido claro, haiku (low) para lo mecánico, opus solo para diseño, depuración difícil o revisión. ${
@@ -272,9 +286,9 @@ export class Orchestration {
     )
   }
 
-  /** Valida el modelo y el esfuerzo de una propuesta contra el catálogo de Claude Code. */
-  checkChoice(model: string | null | undefined, effort: string | null | undefined, base: string | null) {
-    return checkModelChoice(this.sessions.meta.models, model, effort, base)
+  /** Valida el modelo y el esfuerzo de una propuesta contra el catálogo de la cuenta del proyecto. */
+  checkChoice(projectId: string, model: string | null | undefined, effort: string | null | undefined, base: string | null) {
+    return checkModelChoice(this.catalogFor(projectId), model, effort, base)
   }
 
   /**
@@ -289,7 +303,7 @@ export class Orchestration {
     const afterModel = model ?? beforeModel
     const afterEffort = effort ?? beforeEffort
     if (afterModel === beforeModel && afterEffort === beforeEffort) return
-    const models = this.sessions.meta.models
+    const models = this.catalogFor(target.projectId)
     const label = [afterModel ? choiceLabel(models, afterModel, null) : "el modelo por defecto", afterEffort ? choiceLabel(models, null, afterEffort) : null]
       .filter(Boolean)
       .join(" · ")
@@ -793,7 +807,7 @@ export class Orchestration {
     }
     this.assertNoPlan(target)
     this.requireChoice(input.model, input.effort, { tool: "propose_prompt", target, projectId: orch.projectId })
-    const choice = this.checkChoice(input.model, input.effort, this.effectiveModel(target))
+    const choice = this.checkChoice(orch.projectId, input.model, input.effort, this.effectiveModel(target))
     const d: Draft = {
       id: shortId("d_"),
       projectId: orch.projectId,
@@ -809,7 +823,7 @@ export class Orchestration {
       decidedAt: null,
       edited: false,
       revision: 1,
-      subagents: normalizeSubagents(input.subagents),
+      subagents: normalizeSubagents(input.subagents, this.catalogFor(orch.projectId), true),
       fresh: input.fresh === true,
       ...DRAFT_DEFAULTS,
       ...choice,
@@ -832,7 +846,7 @@ export class Orchestration {
     assertNotReserved(name)
     if (this.nameTaken(orch.projectId, name)) throw new Error(`Ya existe una sesión llamada ${name} en este proyecto. Elegí otro nombre o usá propose_prompt.`)
     this.requireChoice(input.model, input.effort, { tool: "propose_session", target: null, projectId: orch.projectId })
-    const choice = this.checkChoice(input.model, input.effort, this.newWorkerModel(orch.projectId))
+    const choice = this.checkChoice(orch.projectId, input.model, input.effort, this.newWorkerModel(orch.projectId))
     const d: Draft = {
       id: shortId("d_"),
       projectId: orch.projectId,
@@ -848,7 +862,7 @@ export class Orchestration {
       decidedAt: null,
       edited: false,
       revision: 1,
-      subagents: normalizeSubagents(input.subagents),
+      subagents: normalizeSubagents(input.subagents, this.catalogFor(orch.projectId), true),
       fresh: false,
       ...DRAFT_DEFAULTS,
       ...choice,
@@ -887,7 +901,7 @@ export class Orchestration {
     const patch: Partial<Draft> = { state: "staged", updatedAt: now(), revision: d.revision + 1 }
     if (input.title !== undefined) patch.title = input.title.trim()
     if (input.prompt !== undefined) patch.prompt = input.prompt.trim()
-    if (input.subagents !== undefined) patch.subagents = normalizeSubagents(input.subagents)
+    if (input.subagents !== undefined) patch.subagents = normalizeSubagents(input.subagents, this.catalogFor(orch.projectId), true)
     if (input.fresh !== undefined && d.kind === "prompt") patch.fresh = input.fresh
     if (input.hold !== undefined) patch.hold = input.hold
     if (input.needsLogin !== undefined) patch.needsLogin = input.needsLogin
@@ -898,6 +912,7 @@ export class Orchestration {
     }
     if (input.model !== undefined || input.effort !== undefined) {
       const choice = this.checkChoice(
+        orch.projectId,
         input.model === undefined ? d.model : input.model,
         input.effort === undefined ? d.effort : input.effort,
         this.baseModelOf({ ...d, ...patch })
@@ -928,8 +943,8 @@ export class Orchestration {
   }
 
   /** ", con sonnet · esfuerzo medio" para las respuestas a la orquestadora. */
-  private choiceNote(d: Pick<Draft, "model" | "effort">): string {
-    const label = choiceLabel(this.sessions.meta.models, d.model, d.effort)
+  private choiceNote(d: Pick<Draft, "projectId" | "model" | "effort">): string {
+    const label = choiceLabel(this.catalogFor(d.projectId), d.model, d.effort)
     return label ? `, con ${label}` : ""
   }
 
@@ -1098,11 +1113,11 @@ export class Orchestration {
     }
     const title = edits.title?.trim() || d.title
     const prompt = edits.prompt?.trim() || d.prompt
-    const subagents = edits.subagents !== undefined ? normalizeSubagents(edits.subagents) : d.subagents
+    const subagents = edits.subagents !== undefined ? normalizeSubagents(edits.subagents, this.catalogFor(d.projectId)) : d.subagents
     const fresh = d.kind === "prompt" && (typeof edits.fresh === "boolean" ? edits.fresh : d.fresh)
     const { model, effort } =
       edits.model !== undefined || edits.effort !== undefined
-        ? this.checkChoice(edits.model === undefined ? d.model : edits.model, edits.effort === undefined ? d.effort : edits.effort, this.baseModelOf(d))
+        ? this.checkChoice(d.projectId, edits.model === undefined ? d.model : edits.model, edits.effort === undefined ? d.effort : edits.effort, this.baseModelOf(d))
         : { model: d.model, effort: d.effort }
     const edited =
       prompt !== d.prompt ||
@@ -1114,7 +1129,7 @@ export class Orchestration {
       effort !== d.effort
     // Sale solo en AFK: el worker no tiene a quién preguntarle.
     const message = (auto ? `${AFK_HEADER}\n\n` : "") + withSubagents(prompt, subagents)
-    const withChoice = choiceLabel(this.sessions.meta.models, model, effort)
+    const withChoice = choiceLabel(this.catalogFor(d.projectId), model, effort)
     // La marcamos antes de mandar para que un doble click no la envíe dos veces.
     this.db.updateDraft(d.id, { state: "sent", sentBy, decidedAt: now(), updatedAt: now(), title, prompt, edited, subagents, fresh, model, effort })
     try {
@@ -1179,17 +1194,17 @@ export class Orchestration {
       const kept = d.revises ? d.steps.slice(0, d.currentStep ?? 0) : []
       const target = d.targetSessionId ? this.db.getSession(d.targetSessionId) : null
       const base = kept.slice().reverse().find((s) => s.model)?.model ?? (target ? this.effectiveModel(target) : this.newWorkerModel(d.projectId))
-      this.db.updateDraft(d.id, { steps: [...kept, ...this.plans.normalizeSteps(edits.steps.slice(kept.length), base)] })
+      this.db.updateDraft(d.id, { steps: [...kept, ...this.plans.normalizeSteps(edits.steps.slice(kept.length), base, d.projectId)] })
     }
     const choice =
       edits.model !== undefined || edits.effort !== undefined
-        ? this.checkChoice(edits.model === undefined ? d.model : edits.model, edits.effort === undefined ? d.effort : edits.effort, this.baseModelOf(d))
+        ? this.checkChoice(d.projectId, edits.model === undefined ? d.model : edits.model, edits.effort === undefined ? d.effort : edits.effort, this.baseModelOf(d))
         : null
     this.db.updateDraft(d.id, {
       ...(choice ?? {}),
       title: edits.title?.trim() || d.title,
       prompt: edits.prompt?.trim() || d.prompt,
-      ...(edits.subagents !== undefined ? { subagents: normalizeSubagents(edits.subagents) } : {}),
+      ...(edits.subagents !== undefined ? { subagents: normalizeSubagents(edits.subagents, this.catalogFor(d.projectId)) } : {}),
       ...(typeof edits.fresh === "boolean" && d.kind === "prompt" ? { fresh: edits.fresh } : {}),
       edited: true,
       updatedAt: now(),

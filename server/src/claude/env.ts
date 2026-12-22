@@ -14,3 +14,13 @@ export function childEnv(extra: NodeJS.ProcessEnv = {}, base: NodeJS.ProcessEnv 
   for (const k of SERVER_ONLY_ENV) delete env[k]
   return env
 }
+
+/** El entorno para lanzar `claude`: nunca hereda el socket de mensajería de otra sesión (por si el server corre dentro de una). */
+export function claudeEnv(extra: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
+  const env = childEnv(extra)
+  delete env.CLAUDE_CODE_MESSAGING_SOCKET
+  delete env.CLAUDE_CODE_MESSAGING_TOKEN
+  delete env.CLAUDE_CODE_ENTRYPOINT
+  delete env.CLAUDECODE
+  return env
+}

@@ -8,9 +8,10 @@ import { commandValues } from "../src/shared/command-values.ts"
 
 describe("subagentes pedidos por la orquestadora", () => {
   it("normaliza nombres, reglas y modelos", () => {
-    const [s] = normalizeSubagents([
-      { name: "Revisor SQL", role: "revisor de queries", task: "Revisá los índices", rules: "no toques datos\nsolo lectura", model: "gpt-5", readOnly: true },
-    ])
+    const [s] = normalizeSubagents(
+      [{ name: "Revisor SQL", role: "revisor de queries", task: "Revisá los índices", rules: "no toques datos\nsolo lectura", model: "gpt-5", readOnly: true }],
+      [{ value: "sonnet", label: "Sonnet 5.6" }]
+    )
     assert.equal(s!.name, "revisor-sql")
     assert.deepEqual(s!.rules, ["no toques datos", "solo lectura"])
     assert.equal(s!.model, null)

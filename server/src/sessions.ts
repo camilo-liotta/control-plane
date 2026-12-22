@@ -45,8 +45,10 @@ import { withSubagents } from "./prompts.ts"
 import type { LiveSession } from "./restart.ts"
 import { BackgroundTasks, type BackgroundCall } from "./background.ts"
 import { readOutput, resolveOutputFile, scanLines } from "./background-output.ts"
+import { parseCatalog } from "./model-catalog.ts"
 import { Schedules, SCHEDULE_TOOLS } from "./schedule.ts"
 import { cancelMessage, cancelState } from "./shared/cancel-scheduled.ts"
+import { catalogOf } from "./shared/models.ts"
 import { clampJson, errorMessage, now, oneLine, plainText, shortId, token, uuid } from "./util.ts"
 
 interface PendingControl {
@@ -772,26 +774,33 @@ export class SessionManager extends EventEmitter<{
     return rt.ready
   }
 
+  /** El catálogo de modelos de una cuenta (vacío si todavía no llegó). */
+  modelsFor(accountId: string): ModelOption[] {
+    return catalogOf(this.meta.models, accountId)
+  }
+
+  /** Actualiza solo el catálogo de esa cuenta. Una respuesta sin modelos no pisa lo que había. */
+  setModels(accountId: string, models: ModelOption[] | null) {
+    if (!models?.length || JSON.stringify(models) === JSON.stringify(this.meta.models[accountId])) return
+    this.publishMeta({ ...this.meta, models: { ...this.meta.models, [accountId]: models } })
+  }
+
+  /** La cuenta se quitó: su catálogo no queda guardado. */
+  forgetModels(accountId: string) {
+    if (!(accountId in this.meta.models)) return
+    const models = { ...this.meta.models }
+    delete models[accountId]
+    this.publishMeta({ ...this.meta, models })
+  }
+
+  private publishMeta(next: Meta) {
+    this.meta = next
+    this.hub.broadcast({ type: "meta", meta: next })
+    this.emit("meta", next)
+  }
+
   private captureMeta(resp: Record<string, unknown>, accountId: string) {
-    const models = Array.isArray(resp.models)
-      ? (
-          resp.models as {
-            value: string
-            displayName?: string
-            description?: string
-            supportedEffortLevels?: string[]
-            resolvedModel?: string
-          }[]
-        ).map(
-          (m): ModelOption => ({
-            value: m.value,
-            label: m.displayName ?? m.value,
-            description: m.description,
-            efforts: m.supportedEffortLevels,
-            resolved: m.resolvedModel,
-          })
-        )
-      : this.meta.models
+    this.setModels(accountId, parseCatalog(resp.models))
     const account = (resp.account ?? null) as
       | { email?: string; organization?: string; subscriptionType?: string }
       | null
@@ -801,12 +810,6 @@ export class SessionManager extends EventEmitter<{
         organization: account.organization,
         subscription: account.subscriptionType,
       })
-    const next: Meta = { ...this.meta, models }
-    if (JSON.stringify(next) !== JSON.stringify(this.meta)) {
-      this.meta = next
-      this.hub.broadcast({ type: "meta", meta: next })
-      this.emit("meta", next)
-    }
   }
 
   private setStatus(id: string, rt: Runtime, status: SessionStatus, detail: string | null = null) {

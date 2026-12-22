@@ -266,7 +266,7 @@ describe("running del resumen, contra el proceso real", () => {
       runRoot: tmpRunRoot(),
       launchFor: () => ({ protocol: "", orchestratorCanEdit: false, model: null, effort: null, env, bin, accountId: "acc" }),
       accountIdFor: () => "acc",
-      meta: { version: "test", claudeVersion: null, models: [], account: null, homeDir: dir },
+      meta: { version: "test", claudeVersion: null, models: {}, account: null, homeDir: dir },
     })
     const rec = sessions.create({ projectId: "p1", kind: "worker", name: "EPSILON", role: "", cwd: dir, claudeSessionId: "c-1" })
     const summary = () => desktopSummary({ db, sessions })

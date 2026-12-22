@@ -87,7 +87,7 @@ describe("login perdido: reconocerlo, frenar la sesión y retomarla cuando vuelv
       runRoot: tmpRunRoot(),
       launchFor: () => ({ protocol: "", orchestratorCanEdit: false, model: null, effort: null, env: { CLAUDE_CONFIG_DIR: dir, FAKE_LOG_INPUT: inputLog }, bin, accountId: "acc" }),
       accountIdFor: () => "acc",
-      meta: { version: "test", claudeVersion: null, models: [], account: null, homeDir: dir },
+      meta: { version: "test", claudeVersion: null, models: {}, account: null, homeDir: dir },
     })
     orch = new Orchestration(db, hub, sessions)
     resume = true

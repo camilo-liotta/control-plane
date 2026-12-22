@@ -95,7 +95,7 @@ describe("sin login no se manda nada solo: espera y sale una sola vez al volver"
       runRoot: tmpRunRoot(),
       launchFor: () => ({ protocol: "", orchestratorCanEdit: false, model: null, effort: null, env: { CLAUDE_CONFIG_DIR: dir, FAKE_LOG_INPUT: inputLog }, bin, accountId: "acc" }),
       accountIdFor: () => "acc",
-      meta: { version: "test", claudeVersion: null, models: [], account: null, homeDir: dir },
+      meta: { version: "test", claudeVersion: null, models: {}, account: null, homeDir: dir },
     })
   /** El límite de uso y el login perdido, enchufados como en index.ts. */
   const wire = () => {

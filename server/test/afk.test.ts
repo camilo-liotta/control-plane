@@ -32,7 +32,7 @@ class FakeSessions extends EventEmitter {
   statuses = new Map<string, SessionStatus>()
   sent: { id: string; text: string; opts: SendOptions }[] = []
   events: { id: string; event: TimelineEvent }[] = []
-  meta: { models: ModelOption[] } = { models: CATALOG }
+  meta: { models: Record<string, ModelOption[]> } = { models: { acc: CATALOG } }
   db: Db
   constructor(db: Db) {
     super()
@@ -134,7 +134,7 @@ describe("modo AFK", () => {
       name: "Demo",
       repoPath: "/tmp",
       settings: { ...defaultSettings, batchWindowSec: 0.05 },
-      accountId: null,
+      accountId: "acc",
       createdAt: Date.now(),
       archivedAt: null,
     })
@@ -234,11 +234,11 @@ describe("modo AFK", () => {
       name: "Viejo",
       repoPath: "/tmp",
       settings: { ...defaultSettings, autoDispatch: true } as typeof defaultSettings,
-      accountId: null,
+      accountId: "acc",
       createdAt: Date.now(),
       archivedAt: null,
     })
-    old.insertProject({ id: "p_off", name: "Sin", repoPath: "/tmp", settings: { ...defaultSettings, autoDispatch: false } as typeof defaultSettings, accountId: null, createdAt: Date.now(), archivedAt: null })
+    old.insertProject({ id: "p_off", name: "Sin", repoPath: "/tmp", settings: { ...defaultSettings, autoDispatch: false } as typeof defaultSettings, accountId: "acc", createdAt: Date.now(), archivedAt: null })
     const s = { ...session("p_old", "W", "worker") }
     old.insertSession(s)
     old.updateSession(s.id, { costUsd: 7, costByModel: { sonnet: 7 } })
@@ -443,7 +443,7 @@ describe("modo AFK", () => {
 
     it("si en la revisión leyó mensajes de otro proyecto, lo que arma no sale solo (queda con hold)", async () => {
       const other = "p2"
-      db.insertProject({ id: other, name: "Otro", repoPath: "/tmp", settings: { ...defaultSettings, batchWindowSec: 0.05 }, accountId: null, createdAt: Date.now(), archivedAt: null })
+      db.insertProject({ id: other, name: "Otro", repoPath: "/tmp", settings: { ...defaultSettings, batchWindowSec: 0.05 }, accountId: "acc", createdAt: Date.now(), archivedAt: null })
       const orq2 = session(other, "ORQ2", "orchestrator")
       db.insertSession(orq2)
       afk.start(projectId)

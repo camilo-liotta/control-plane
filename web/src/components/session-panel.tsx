@@ -68,7 +68,7 @@ export function SessionPanel({ session, project }: { session: Session; project: 
   const allDrafts = useStore((s) => s.drafts)
   const allReports = useStore((s) => s.reports)
   const events = useStore((s) => s.events[session.id])
-  const models = useModels()
+  const models = useModels(project.id)
   const [history, setHistory] = useState<Report[] | null>(null)
   const [historyError, setHistoryError] = useState<unknown>(null)
   const [historyTry, setHistoryTry] = useState(0)

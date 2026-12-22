@@ -366,8 +366,15 @@ export function useProjects(of?: Account | null) {
 
 const NO_MODELS: ModelOption[] = []
 
-export function useModels() {
-  return useStore((s) => s.meta?.models) ?? NO_MODELS
+/** El catálogo de modelos de la cuenta del proyecto (sin cuenta propia, el de la de siempre). */
+export function useModels(projectId: string | null | undefined): ModelOption[] {
+  return (
+    useStore((s) => {
+      const own = projectId ? s.projects[projectId]?.accountId : null
+      const accountId = own && s.accounts[own] ? own : Object.values(s.accounts).find((a) => a.isDefault)?.id
+      return accountId ? s.meta?.models[accountId] : undefined
+    }) ?? NO_MODELS
+  )
 }
 
 export function projectSessions(sessions: Record<string, Session>, projectId: string) {

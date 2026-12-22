@@ -26,7 +26,7 @@ const DEFAULT = "__default"
 
 /** El nombre del modelo que usa la sesión, para el botón y el menú. */
 export function useModelLabel(session: Session) {
-  const models = useModels()
+  const models = useModels(session.projectId)
   const settings = useStore((s) => s.projects[session.projectId]?.settings)
   const projectModel = settings ? projectDefaults(settings, session.kind).model : null
   return modelLabel(models, session.currentModel, session.model ?? projectModel)
@@ -54,7 +54,7 @@ export function ModelPicker({ session }: { session: Session }) {
 
 /** Las opciones de modelo y esfuerzo, para un menú (el del botón o el ⋯ en pantallas chicas). */
 export function ModelChoices({ session }: { session: Session }) {
-  const models = useModels()
+  const models = useModels(session.projectId)
   const selected = models.find((m) => m.value === session.model)
   const efforts = (selected ?? findModel(models, session.currentModel))?.efforts ?? EFFORTS
   const running = session.status !== "stopped" && session.status !== "error"

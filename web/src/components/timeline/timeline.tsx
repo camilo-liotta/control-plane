@@ -1,5 +1,5 @@
 import { Brain, ChevronRight, Compass, Info, ListOrdered, ListTree, Inbox, Layers, ListChecks, MessageSquareReply, OctagonAlert, Rows3, TriangleAlert } from "lucide-react"
-import { memo, useMemo, useState } from "react"
+import { memo, useContext, useMemo, useState } from "react"
 import { useLocation } from "wouter"
 
 import type { Session, StoredEvent, TimelineEvent } from "@shared/types"
@@ -212,7 +212,7 @@ function TurnEnd({ ev }: { ev: Ev<"turn_end"> }) {
   const { ok, durationMs, costUsd, error, terminalReason, tokens } = ev.event
   const aborted = Boolean(terminalReason?.startsWith("aborted"))
   const failed = !ok && !aborted
-  const models = useModels()
+  const models = useModels(useContext(ProjectIdContext))
   // Lo que costó el turno, por modelo: el principal a la vista y el detalle (subagentes en otro modelo) en el title.
   const parts = costsByModel(models, ev.event.models ?? [])
   // El de la sesión primero, aunque un subagente en otro modelo haya gastado más.

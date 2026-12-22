@@ -71,7 +71,7 @@ describe("límite de uso: reconocerlo, retener lo que se manda y retomar al reno
         accountId: accountOf(s),
       }),
       accountIdFor: accountOf,
-      meta: { version: "test", claudeVersion: null, models: [], account: null, homeDir: dir },
+      meta: { version: "test", claudeVersion: null, models: {}, account: null, homeDir: dir },
     })
     managers.push(m)
     return m
