@@ -23,7 +23,7 @@ const PASSED: Record<string, Record<string, unknown>> = {
   usage: { type: "usage", accountId: "a1", usage: {} },
   account: { type: "account", account: { id: "a1", configDir: "/home/example-user/.claude", bin: "/x", auth: {} } },
   account_removed: { type: "account_removed", id: "a1" },
-  meta: { type: "meta", meta: { version: "0", claudeVersion: null, models: [], account: { email: "a@b.c" }, homeDir: "/home/example-user" } },
+  meta: { type: "meta", meta: { version: "0", claudeVersion: null, models: {}, account: { email: "a@b.c" }, homeDir: "/home/example-user" } },
   compaction: { type: "compaction", state: { id: "c" } },
   turn: { type: "turn", sessionId: "s1", turn: null },
   remote: { type: "remote" },

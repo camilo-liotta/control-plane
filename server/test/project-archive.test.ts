@@ -44,7 +44,7 @@ describe("archivar y restaurar un proyecto", () => {
       runRoot: tmpRunRoot(),
       launchFor: () => ({ protocol: "", orchestratorCanEdit: false, model: null, effort: null, env: {}, bin, accountId: "acc" }),
       accountIdFor: () => "acc",
-      meta: { version: "test", claudeVersion: null, models: [], account: null, homeDir: dir },
+      meta: { version: "test", claudeVersion: null, models: {}, account: null, homeDir: dir },
     })
     deps = { db, hub, sessions, orchestration: new Orchestration(db, hub, sessions) }
     db.insertProject({ id: "p1", name: "Viejo", repoPath: dir, settings: defaultSettings, accountId: null, createdAt: 1, archivedAt: null })

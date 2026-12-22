@@ -198,6 +198,7 @@ export function ProjectSettingsDialog({
             y gasta menos. Cada propuesta puede elegir otro.
           </FieldDescription>
           <ModelRow
+            projectId={project.id}
             id="p-orch-model"
             label="Orquestadora"
             description="Aplica al reiniciarla."
@@ -206,6 +207,7 @@ export function ProjectSettingsDialog({
             onChange={(model, effort) => setSettings((s) => ({ ...s, defaultModel: model, defaultEffort: effort }))}
           />
           <ModelRow
+            projectId={project.id}
             id="p-worker-model"
             label="Sesiones"
             description="Las que creás vos y las que propone la orquestadora sin elegir modelo. Aplica desde que arrancan o se reanudan."
@@ -296,6 +298,7 @@ export function ProjectSettingsDialog({
  * "Igual que la orquestadora"; sin él, "El de tu configuración".
  */
 function ModelRow({
+  projectId,
   id,
   label,
   description,
@@ -304,6 +307,7 @@ function ModelRow({
   inherit,
   onChange,
 }: {
+  projectId: string
   id: string
   label: string
   description: string
@@ -312,7 +316,7 @@ function ModelRow({
   inherit?: { model: string | null; effort: string | null }
   onChange: (model: string | null, effort: string | null) => void
 }) {
-  const models = useModels()
+  const models = useModels(projectId)
   const efforts = effortsFor(models, model ?? inherit?.model ?? null)
   const same = (v: string | null) => (v ? `Igual que la orquestadora (${v})` : "Igual que la orquestadora")
   return (
@@ -320,6 +324,7 @@ function ModelRow({
       <FieldLabel htmlFor={id}>{label}</FieldLabel>
       <div className="grid gap-2 sm:grid-cols-[1.4fr_1fr]">
         <ModelSelect
+          projectId={projectId}
           id={id}
           value={model}
           // Si el modelo nuevo no tiene el esfuerzo elegido, vuelve al heredado.

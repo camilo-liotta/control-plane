@@ -1,7 +1,7 @@
 import path from "node:path"
 
 import { config } from "../config.ts"
-import { childEnv } from "./env.ts"
+import { claudeEnv } from "./env.ts"
 import type { SessionRecord } from "../db.ts"
 import { writePrivateFile } from "./run-files.ts"
 
@@ -78,12 +78,7 @@ export function buildLaunch(
   if (session.kind === "worker" && session.worktree && !session.startedOnce) {
     args.push("--worktree", session.name.toLowerCase())
   }
-  const env = childEnv({ CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" })
-  // Nunca heredar el socket de mensajería de otra sesión (por si el server corre dentro de una).
-  delete env.CLAUDE_CODE_MESSAGING_SOCKET
-  delete env.CLAUDE_CODE_MESSAGING_TOKEN
-  delete env.CLAUDE_CODE_ENTRYPOINT
-  delete env.CLAUDECODE
+  const env = claudeEnv({ CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS: "1" })
   return { args, env }
 }
 

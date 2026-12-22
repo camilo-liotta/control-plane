@@ -36,7 +36,7 @@ const subagentSchema = z
       role: z.string().describe("Quién es y en qué se especializa."),
       task: z.string().describe("Qué tiene que hacer, concreto."),
       rules: z.array(z.string()).optional().describe("Cláusulas o restricciones que tiene que respetar."),
-      model: z.enum(["haiku", "sonnet", "opus", "fable"]).optional().describe("Modelo del subagente (si no, usa el del worker)."),
+      model: z.string().optional().describe("Modelo del subagente: un alias o valor del catálogo de la cuenta, como haiku, sonnet u opus (si no, usa el del worker)."),
       background: z.boolean().optional().describe("true: corre en paralelo mientras el worker sigue con otra cosa."),
       readOnly: z.boolean().optional().describe("true: solo lee y analiza, no edita archivos."),
     })

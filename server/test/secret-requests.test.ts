@@ -553,7 +553,7 @@ describe("pedidos de secretos", { skip: isWin && "los comandos van por /bin/sh" 
     })
 
     it("el snapshot que ve un dispositivo remoto no trae ningún pedido", () => {
-      const s = redactSnapshot({ projects: [], sessions: [], drafts: [], reports: [], accounts: [], compactions: [], turns: [], tasks: [], loginRequests: [], secretRequests: sr.list(), environments: [], apps: [], settings: { resumeOnRenewal: true }, meta: { version: "0", claudeVersion: null, models: [], account: null, homeDir: "" } })
+      const s = redactSnapshot({ projects: [], sessions: [], drafts: [], reports: [], accounts: [], compactions: [], turns: [], tasks: [], loginRequests: [], secretRequests: sr.list(), environments: [], apps: [], settings: { resumeOnRenewal: true }, meta: { version: "0", claudeVersion: null, models: {}, account: null, homeDir: "" } })
       assert.ok(sr.list().length > 0)
       assert.deepEqual(s.secretRequests, [])
     })

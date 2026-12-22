@@ -126,7 +126,7 @@ describe("pedirle a una sesión de verdad que cancele (con el Claude falso)", ()
       runRoot: tmpRunRoot(),
       launchFor: () => ({ protocol: "", orchestratorCanEdit: false, model: null, effort: null, env: { CLAUDE_CONFIG_DIR: dir }, bin, accountId: "acc" }),
       accountIdFor: () => "acc",
-      meta: { version: "test", claudeVersion: null, models: [], account: null, homeDir: dir },
+      meta: { version: "test", claudeVersion: null, models: {}, account: null, homeDir: dir },
     })
   })
   after(async () => {

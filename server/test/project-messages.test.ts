@@ -122,7 +122,7 @@ describe("mensajes entre proyectos: las herramientas MCP", () => {
       addEvent: (id: string, event: TimelineEvent) => events.push({ id, event }),
       statusOf: () => "idle",
       contextOf: () => null,
-      meta: { models: [] },
+      meta: { models: {} },
     }) as unknown as SessionManager
     const hub = { broadcast: (_m: ServerMessage) => {}, size: 1 } as unknown as Hub
     orchestration = new Orchestration(db, hub, sessions)

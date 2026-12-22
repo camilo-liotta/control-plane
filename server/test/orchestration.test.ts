@@ -35,7 +35,7 @@ class FakeSessions extends EventEmitter {
   /** En qué orden pasaron las cosas: clear, model:x, effort:y, send. */
   log: string[] = []
   events: { id: string; event: TimelineEvent }[] = []
-  meta: { models: ModelOption[] } = { models: CATALOG }
+  meta: { models: Record<string, ModelOption[]> } = { models: { acc: CATALOG } }
   db: Db
   constructor(db: Db) {
     super()
@@ -132,7 +132,7 @@ describe("cola de resultados", () => {
       name: "Test",
       repoPath: dir,
       settings: { ...defaultSettings, batchWindowSec: 0.2 },
-      accountId: null,
+      accountId: "acc",
       createdAt: Date.now(),
       archivedAt: null,
     })
@@ -478,7 +478,7 @@ describe("mensajes entre orquestadoras", () => {
   let workerB: SessionRecord
 
   const project = (id: string, name: string, extra: { archivedAt?: number | null } = {}) =>
-    db.insertProject({ id, name, repoPath: dir, settings: { ...defaultSettings, batchWindowSec: 0.1 }, accountId: null, createdAt: Date.now(), archivedAt: extra.archivedAt ?? null })
+    db.insertProject({ id, name, repoPath: dir, settings: { ...defaultSettings, batchWindowSec: 0.1 }, accountId: "acc", createdAt: Date.now(), archivedAt: extra.archivedAt ?? null })
 
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "cp-pm-orch-"))

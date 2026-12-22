@@ -40,7 +40,7 @@ describe("una conversación abierta en otro lado", () => {
       },
       accountIdFor: () => "acc",
       liveElsewhere: async () => live,
-      meta: { version: "test", claudeVersion: null, models: [], account: null, homeDir: dir },
+      meta: { version: "test", claudeVersion: null, models: {}, account: null, homeDir: dir },
     })
     rec = sessions.create({ projectId: "p1", kind: "worker", name: "BETA", role: "", cwd: dir, claudeSessionId: "c-123" })
   })
@@ -88,7 +88,7 @@ describe("lo gastado en una sesión", () => {
       runRoot: tmpRunRoot(),
       launchFor: () => ({ protocol: "", orchestratorCanEdit: false, model: null, effort: null, env: { CLAUDE_CONFIG_DIR: dir }, bin, accountId: "acc" }),
       accountIdFor: () => "acc",
-      meta: { version: "test", claudeVersion: null, models: [], account: null, homeDir: dir },
+      meta: { version: "test", claudeVersion: null, models: {}, account: null, homeDir: dir },
     })
     rec = sessions.create({ projectId: "p1", kind: "worker", name: "ALFA", role: "", cwd: dir, claudeSessionId: "c-1" })
   })
@@ -225,7 +225,7 @@ describe("el nombre del proceso (--name) de cada sesión", () => {
       runRoot: tmpRunRoot(),
       launchFor: () => ({ protocol: "", orchestratorCanEdit: false, model: null, effort: null, env: { CLAUDE_CONFIG_DIR: dir }, bin, accountId: "acc" }),
       accountIdFor: () => "acc",
-      meta: { version: "test", claudeVersion: null, models: [], account: null, homeDir: dir },
+      meta: { version: "test", claudeVersion: null, models: {}, account: null, homeDir: dir },
     })
   })
   afterEach(async () => {

@@ -27,7 +27,7 @@ function defaultName(models: ModelOption[]): string | null {
  * del proyecto si no se pasa `session`.
  */
 export function useSessionModelName(projectId: string, session?: Session | null): string {
-  const models = useModels()
+  const models = useModels(projectId)
   const settings = useStore((s) => s.projects[projectId]?.settings)
   const fromProject = settings ? projectDefaults(settings, session?.kind ?? "worker").model : null
   const configured = session?.model ?? fromProject
@@ -50,6 +50,7 @@ export function modelSummary(models: ModelOption[], model: string | null, effort
  * antes de aprobar: los modelos principales del catálogo y los esfuerzos que soporta el elegido.
  */
 export function ModelPill({
+  projectId,
   model,
   effort,
   fallback,
@@ -59,6 +60,8 @@ export function ModelPill({
   disabled = false,
   className,
 }: {
+  /** De qué proyecto es: el catálogo es el de su cuenta. */
+  projectId: string
   model: string | null
   effort: string | null
   /** Con qué modelo sigue la sesión si `model` es null ("Opus 5.5"). */
@@ -71,7 +74,7 @@ export function ModelPill({
   disabled?: boolean
   className?: string
 }) {
-  const models = useModels()
+  const models = useModels(projectId)
   const text = modelSummary(models, model, effort, fallback, newSession)
   const pill = "inline-flex max-w-full min-w-0 items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground"
 

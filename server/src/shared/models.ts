@@ -3,14 +3,16 @@ import type { ModelOption, ProjectSettings, SessionKind } from "./types.ts"
 /** Los esfuerzos que conoce el CLI, de menor a mayor. */
 export const EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
-/** Los alias de los modelos principales: valen aunque el catálogo todavía no haya llegado. */
-export const MODEL_ALIASES = ["haiku", "sonnet", "opus", "fable"]
-
 const EFFORT_NAMES: Record<string, string> = { low: "bajo", medium: "medio", high: "alto", xhigh: "muy alto", max: "máximo" }
 
 /** "medio", "muy alto"… (o el valor tal cual, si es uno que todavía no conocemos). */
 export function effortName(effort: string): string {
   return EFFORT_NAMES[effort] ?? effort
+}
+
+/** El catálogo de una cuenta (cada una tiene el suyo); vacío si todavía no llegó. */
+export function catalogOf(catalogs: Record<string, ModelOption[]>, accountId: string | null | undefined): ModelOption[] {
+  return (accountId ? catalogs[accountId] : undefined) ?? []
 }
 
 /** El id sin "[1m]" ni la fecha del final: claude-haiku-4-5-20251001[1m] → claude-haiku-4-5. */
@@ -43,15 +45,15 @@ export function choiceLabel(models: ModelOption[], model: string | null, effort:
 /** Los modelos que se pueden pedir, en una línea, para los errores. */
 function optionsLine(models: ModelOption[]): string {
   const list = models.filter((m) => m.value !== "default")
-  if (!list.length) return MODEL_ALIASES.join(", ")
+  if (!list.length) return "el catálogo de esta cuenta todavía no llegó"
   return list.map((m) => `${m.value} (${cleanLabel(m.label)}${m.efforts?.length ? `: ${m.efforts.join(", ")}` : ", sin esfuerzo"})`).join("; ")
 }
 
 /**
- * Valida el modelo y el esfuerzo que pide una propuesta contra el catálogo de Claude Code. Devuelve el
+ * Valida el modelo y el esfuerzo que pide una propuesta contra el catálogo de la cuenta. Devuelve el
  * modelo como lo conoce el catálogo (el alias o el valor) y el esfuerzo. `base` es el modelo con que
  * sigue la sesión si la propuesta no cambia el modelo: contra él se valida el esfuerzo.
- * Sin catálogo (todavía no arrancó ninguna sesión) valen los alias y los esfuerzos conocidos.
+ * Sin catálogo (todavía no llegó el de esa cuenta) el modelo pasa tal cual y valen los esfuerzos conocidos.
  */
 export function checkModelChoice(
   models: ModelOption[],
@@ -67,11 +69,13 @@ export function checkModelChoice(
     if (wanted === "default") throw new Error(`"default" no es un modelo para una propuesta. Modelos: ${optionsLine(models)}.`)
     option = findModel(models, wanted)
     if (option) value = option.value
-    else if (!models.length && MODEL_ALIASES.includes(wanted)) value = wanted
+    else if (!models.length) value = wanted
     else throw new Error(`No existe el modelo "${wanted}". Modelos: ${optionsLine(models)}.`)
   }
   if (level) {
-    if (!EFFORTS.includes(level)) throw new Error(`El esfuerzo "${level}" no existe. Esfuerzos: ${EFFORTS.join(", ")}.`)
+    // Un nivel nuevo que ya informe el catálogo vale aunque acá todavía no lo conozcamos.
+    const known = [...new Set([...EFFORTS, ...models.flatMap((m) => m.efforts ?? [])])]
+    if (!known.includes(level)) throw new Error(`El esfuerzo "${level}" no existe. Esfuerzos: ${known.join(", ")}.`)
     const target = option ?? (value ? undefined : base ? findModel(models, base) : models.find((m) => m.value === "default"))
     if (target?.efforts && !target.efforts.includes(level)) {
       throw new Error(

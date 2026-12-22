@@ -1043,7 +1043,8 @@ export interface Meta {
   /** El repo del proyecto (campo `repository` del package.json raíz). */
   repoUrl?: string | null
   claudeVersion: string | null
-  models: ModelOption[]
+  /** El catálogo de modelos de cada cuenta, por id de cuenta: lo informa su Claude Code. */
+  models: Record<string, ModelOption[]>
   account: { email?: string; organization?: string; subscription?: string } | null
   homeDir: string
 }

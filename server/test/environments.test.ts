@@ -230,7 +230,7 @@ describe("el chat de una sesión que deja credenciales", () => {
       runRoot: tmpRunRoot(),
       launchFor: () => ({ protocol: "", orchestratorCanEdit: false, model: null, effort: null, env: { CLAUDE_CONFIG_DIR: dir }, bin, accountId: "acc" }),
       accountIdFor: () => "acc",
-      meta: { version: "test", claudeVersion: null, models: [], account: null, homeDir: dir },
+      meta: { version: "test", claudeVersion: null, models: {}, account: null, homeDir: dir },
     })
     try {
       const s = sessions.create({ projectId: "p1", kind: "worker", name: "ALFA", role: "", cwd: dir })

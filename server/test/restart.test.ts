@@ -49,7 +49,7 @@ describe("reiniciar para actualizar y retomar las sesiones", () => {
       runRoot: tmpRunRoot(),
       launchFor: () => ({ protocol: "", orchestratorCanEdit: false, model: null, effort: null, env: { CLAUDE_CONFIG_DIR: dir, FAKE_LONG_MS: "60000", ...(opts.strict ? { FAKE_STRICT_RESUME: "1" } : {}) }, bin, accountId: "acc" }),
       accountIdFor: () => "acc",
-      meta: { version: "test", claudeVersion: null, models: [], account: null, homeDir: dir },
+      meta: { version: "test", claudeVersion: null, models: {}, account: null, homeDir: dir },
     })
     managers.push(m)
     return m

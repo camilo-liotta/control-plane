@@ -27,7 +27,7 @@ class FakeSessions extends EventEmitter {
   sent: { id: string; text: string; opts: SendOptions }[] = []
   log: string[] = []
   events: { id: string; event: TimelineEvent }[] = []
-  meta = { models: CATALOG }
+  meta = { models: { acc: CATALOG } }
   failNextSend = false
   /** Lo que usa el límite de uso (ver limit.ts): sin esto no hay límite. */
   limits: { blocking: (rec: SessionRecord) => unknown; cutByLimit: (id: string) => boolean; adopt?: (id: string) => boolean } | null = null
@@ -153,7 +153,7 @@ describe("planes por pasos", () => {
   beforeEach(() => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), "cp-plans-"))
     db = new Db(path.join(dir, "test.db"))
-    db.insertProject({ id: projectId, name: "Test", repoPath: dir, settings: { ...defaultSettings, batchWindowSec: 0.05 }, accountId: null, createdAt: 1, archivedAt: null })
+    db.insertProject({ id: projectId, name: "Test", repoPath: dir, settings: { ...defaultSettings, batchWindowSec: 0.05 }, accountId: "acc", createdAt: 1, archivedAt: null })
     orq = session(projectId, "ORQ", "orchestrator")
     w = session(projectId, "BACKEND", "worker")
     db.insertSession(orq)

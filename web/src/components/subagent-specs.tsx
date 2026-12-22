@@ -7,14 +7,8 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Switch } from "@/components/ui/switch"
 import { Textarea } from "@/components/ui/textarea"
-
-const MODELS = [
-  { value: "__inherit", label: "El de la sesión" },
-  { value: "haiku", label: "Haiku" },
-  { value: "sonnet", label: "Sonnet" },
-  { value: "opus", label: "Opus" },
-  { value: "fable", label: "Fable" },
-]
+import { mainModels, modelName } from "@/lib/models"
+import { useModels } from "@/lib/store"
 
 function Badge({ children }: { children: React.ReactNode }) {
   return <span className="rounded-full bg-muted px-2 py-px text-2xs font-medium text-muted-foreground">{children}</span>
@@ -65,7 +59,18 @@ const empty = (i: number): SubagentSpec => ({
 })
 
 /** Edición de los subagentes pedidos: nombre, rol, tarea, reglas, modelo y modo. */
-export function SubagentSpecEditor({ specs, onChange }: { specs: SubagentSpec[]; onChange: (s: SubagentSpec[]) => void }) {
+export function SubagentSpecEditor({
+  projectId,
+  specs,
+  onChange,
+}: {
+  /** De qué proyecto es: el catálogo es el de su cuenta. */
+  projectId: string
+  specs: SubagentSpec[]
+  onChange: (s: SubagentSpec[]) => void
+}) {
+  const models = useModels(projectId)
+  const main = mainModels(models)
   const set = (i: number, patch: Partial<SubagentSpec>) => onChange(specs.map((s, j) => (j === i ? { ...s, ...patch } : s)))
   return (
     <div className="space-y-2">
@@ -111,9 +116,12 @@ export function SubagentSpecEditor({ specs, onChange }: { specs: SubagentSpec[];
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                {MODELS.map((m) => (
+                <SelectItem value="__inherit">El de la sesión</SelectItem>
+                {/* Un id pedido que no es de los principales (o sin catálogo todavía) se ve igual. */}
+                {s.model && !main.some((m) => m.value === s.model) && <SelectItem value={s.model}>{modelName(models, s.model)}</SelectItem>}
+                {main.map((m) => (
                   <SelectItem key={m.value} value={m.value}>
-                    {m.label}
+                    {modelName(models, m.value)}
                   </SelectItem>
                 ))}
               </SelectContent>

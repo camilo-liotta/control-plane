@@ -115,7 +115,7 @@ export function AfkSummaryCard({ project }: { project: Project }) {
   const sinceNow = afk?.since ?? null
   const [log, setLog] = useState<AfkLog | null>(null)
   const [seen, setSeen] = useState<number | null>(() => afkSeen(project.id))
-  const models = useModels()
+  const models = useModels(project.id)
 
   // Se vuelve a pedir cuando cambia el período (empieza o termina uno).
   useEffect(() => {

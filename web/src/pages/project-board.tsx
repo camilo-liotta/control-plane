@@ -129,7 +129,7 @@ export function ProjectBoard({ projectId }: { projectId: string }) {
   const [stopping, setStopping] = useState(false)
   const [allPast, setAllPast] = useState(false)
   const overview = useProjectOverview(projectId)
-  const models = useModels()
+  const models = useModels(projectId)
 
   const asked = new URLSearchParams(search).get("tab")
   const tab: Tab = TABS.includes(asked as Tab) ? (asked as Tab) : "resumen"

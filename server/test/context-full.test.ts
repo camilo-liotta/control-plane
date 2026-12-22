@@ -32,7 +32,7 @@ describe("un mensaje que no entra porque el contexto está lleno", () => {
       runRoot: tmpRunRoot(),
       launchFor: () => ({ protocol: "", orchestratorCanEdit: false, model: null, effort: null, env, bin, accountId: "acc" }),
       accountIdFor: () => "acc",
-      meta: { version: "test", claudeVersion: null, models: [], account: null, homeDir: dir },
+      meta: { version: "test", claudeVersion: null, models: {}, account: null, homeDir: dir },
     })
     compaction = new Compaction({ db, hub: new Hub(), sessions, launchFor: () => ({ bin, env, model: null }) })
   }

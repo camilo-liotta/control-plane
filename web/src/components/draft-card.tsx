@@ -174,7 +174,7 @@ function PromptCard({ draft, compact = false, className }: CardProps) {
               className="min-h-40 text-sm leading-relaxed"
               autoFocus
             />
-            {!basic && <SubagentSpecEditor specs={subagents} onChange={setSubagents} />}
+            {!basic && <SubagentSpecEditor projectId={draft.projectId} specs={subagents} onChange={setSubagents} />}
           </div>
         ) : (
           <>
@@ -210,6 +210,7 @@ function PromptCard({ draft, compact = false, className }: CardProps) {
 
         {open && !basic ? (
           <ModelPill
+            projectId={draft.projectId}
             className="mt-3"
             model={model.model}
             effort={model.effort}
@@ -221,7 +222,7 @@ function PromptCard({ draft, compact = false, className }: CardProps) {
           />
         ) : (
           (draft.model || draft.effort) && (
-            <ModelPill className="mt-3" model={draft.model} effort={draft.effort} fallback={fallback} newSession={draft.kind === "session"} />
+            <ModelPill projectId={draft.projectId} className="mt-3" model={draft.model} effort={draft.effort} fallback={fallback} newSession={draft.kind === "session"} />
           )
         )}
 
