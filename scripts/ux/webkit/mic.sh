@@ -57,10 +57,6 @@ inner)
   pactl set-default-source tono
   gst-launch-1.0 -q audiotestsrc is-live=true freq="$TONE" volume=0.5 ! \
     audio/x-raw,rate=48000,channels=1 ! pulsesink device=tono_sink >"$BASE/tono.log" 2>&1 &
-  # Una cámara falsa: sin ninguna, WebKit rechaza el video antes de pedir permiso y no se prueba nada.
-  gst-launch-1.0 -q videotestsrc is-live=true ! video/x-raw,width=320,height=240,framerate=15/1 ! \
-    pipewiresink mode=provide stream-properties="props,media.class=Video/Source,node.name=camara_falsa" \
-    >"$BASE/camara.log" 2>&1 &
   gnome-shell --headless --no-x11 --wayland-display=cp-mic --virtual-monitor 1280x800 \
     >"$BASE/shell.log" 2>&1 &
   for _ in $(seq 60); do [ -S "$XDG_RUNTIME_DIR/cp-mic" ] && break; sleep 0.5; done

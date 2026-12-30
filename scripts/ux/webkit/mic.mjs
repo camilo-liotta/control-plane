@@ -1,6 +1,11 @@
 // Prueba del micrófono en la app del banco (mic.sh up), por el inspector remoto de WebKit.
 // Uso: node mic.mjs                 corre los casos sobre la página que esté en la ventana
 //      node mic.mjs eval '<js>'     evalúa una expresión (puede devolver una promesa) y la imprime
+//
+// En el banco no hay cámara ni pantalla que capturar: video y pantalla dan OverconstrainedError antes
+// de pedir permiso. Para probar el rechazo de la app, prendé un momento, sin commitear, los
+// dispositivos simulados en media.rs (`settings.set_enable_mock_capture_devices(true)`): los tres
+// casos tienen que dar NotAllowedError y dejar "Rechacé un pedido de captura" en app.log.
 const INSPECTOR = process.env.MIC_INSPECTOR ?? "127.0.0.1:9231"
 const TONE = Number(process.env.MIC_TONE ?? 1234)
 
