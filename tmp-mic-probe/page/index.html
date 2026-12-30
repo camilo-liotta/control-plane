@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<script>
+const log = (s) => window.webkit.messageHandlers.log.postMessage(String(s));
+const within = (p, ms) => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error(`sin respuesta en ${ms} ms`)), ms))]);
+const err = (e) => `${e.name}: ${e.message}`;
+(async () => {
+  log(`isSecureContext=${isSecureContext} origin=${location.origin}`);
+  log(`navigator.mediaDevices=${!!navigator.mediaDevices} getUserMedia=${typeof navigator.mediaDevices?.getUserMedia}`);
+  log(`AudioContext=${typeof AudioContext} AudioWorkletNode=${typeof AudioWorkletNode}`);
+  let ctx;
+  try {
+    ctx = new AudioContext();
+    await within(ctx.audioWorklet.addModule("worklet.js"), 8000);
+    await within(ctx.resume(), 5000);
+    log(`audioWorklet.addModule OK; sampleRate=${ctx.sampleRate} state=${ctx.state}`);
+  } catch (e) { log(`audioWorklet: ${err(e)}`); }
+  try {
+    const d = await within(navigator.mediaDevices.enumerateDevices(), 8000);
+    log(`enumerateDevices: ${JSON.stringify(d.map((x) => x.kind))}`);
+  } catch (e) { log(`enumerateDevices: ${err(e)}`); }
+  try {
+    const s = await within(navigator.mediaDevices.getUserMedia({ audio: true }), 20000);
+    log(`getUserMedia OK: ${JSON.stringify(s.getAudioTracks().map((t) => [t.label, t.readyState]))}`);
+    const node = new AudioWorkletNode(ctx, "tap");
+    let n = 0, peak = 0;
+    node.port.onmessage = (e) => { n += e.data.n; peak = Math.max(peak, e.data.peak); };
+    ctx.createMediaStreamSource(s).connect(node);
+    node.connect(ctx.destination);
+    await new Promise((ok) => setTimeout(ok, 1500));
+    log(`AudioWorklet recibió ${n} muestras, pico ${peak.toFixed(4)}`);
+  } catch (e) { log(`getUserMedia: ${err(e)}`); }
+  log("FIN");
+})();
+</script>
