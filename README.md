@@ -643,6 +643,7 @@ desktop/  Tauri v2: ventana, sidecar del server, ícono de la barra y avisos
   src-tauri/src/desktop_ws.rs, tray.rs, notify.rs         WS de escritorio, ícono de la barra y avisos nativos
   src-tauri/src/startup.rs, settings.rs  instancia única, inicio automático y ajustes
   src-tauri/src/app_menu.rs, macos.rs    menú y apagado del sistema en la Mac
+  src-tauri/src/media.rs, Info.plist, Entitlements.plist  permiso del micrófono (Linux y Mac)
 ```
 
 `npm run bundle -w server -- --out <carpeta> [--web web/dist]` empaqueta el server en una carpeta que corre sola con `node <carpeta>/server.mjs` (Node 24), sin `node_modules`: es lo que lleva adentro la app de escritorio. Si no le pasás `CONTROL_PLANE_WEB_DIST` ni `CONTROL_PLANE_COMPACT_HOOK`, usa `web/` y `compact-hook.mjs` de esa misma carpeta.
