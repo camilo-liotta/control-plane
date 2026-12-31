@@ -3,8 +3,9 @@
 //
 //   npm run bundle -w server -- --out <carpeta> [--web <web/dist>]
 //
-// Deja en <carpeta>: server.mjs, compact-hook.mjs, THIRD_PARTY_LICENSES y web/ (si pasás --web).
+// Deja en <carpeta>: server.mjs, compact-hook.mjs, dictation-engine.mjs, THIRD_PARTY_LICENSES y web/ (si pasás --web).
 // La carpeta se borra y se regenera: solo si no existe, está vacía o es un bundle anterior.
+import { createHash } from "node:crypto"
 import fs from "node:fs"
 import path from "node:path"
 import { fileURLToPath } from "node:url"
@@ -42,6 +43,9 @@ fs.rmSync(out, { recursive: true, force: true })
 fs.mkdirSync(out, { recursive: true })
 fs.writeFileSync(path.join(out, BUNDLE_MARKER), "Bundle de control-plane: npm run bundle -w server la borra y la regenera.\n")
 
+// server.mjs nombra al hijo que lleva al lado: así su huella (la copia persistente de la app) cambia con él.
+const childHash = createHash("sha256").update(fs.readFileSync(path.join(serverDir, "src/dictation/engine-child.mjs"))).digest("hex")
+
 const result = await build({
   input: path.join(serverDir, "src/index.ts"),
   platform: "node",
@@ -56,10 +60,13 @@ const result = await build({
     file: path.join(out, "server.mjs"),
     format: "esm",
     codeSplitting: false,
+    banner: `// dictation-engine.mjs sha256:${childHash}`,
   },
 })
 
 fs.copyFileSync(path.join(serverDir, "src/claude/compact-hook.mjs"), path.join(out, "compact-hook.mjs"))
+// El proceso hijo del motor de dictado. El motor y el modelo no van: se bajan si el usuario lo pide.
+fs.copyFileSync(path.join(serverDir, "src/dictation/engine-child.mjs"), path.join(out, "dictation-engine.mjs"))
 if (web) fs.cpSync(web, path.join(out, "web"), { recursive: true })
 
 const ids = result.output.flatMap((o) => (o.type === "chunk" ? o.moduleIds : []))
@@ -112,5 +119,19 @@ function licenses(list) {
     const text = file ? fs.readFileSync(path.join(p.dir, file), "utf8").trim() : `(el paquete no trae archivo de licencia; declara: ${p.license || "sin dato"})`
     return [`${"-".repeat(72)}`, `${p.name}${p.version ? `@${p.version}` : ""}${p.license ? ` · ${p.license}` : ""}`, "", text, ""].join("\n")
   })
-  return [...head, ...body].join("\n") + "\n"
+  // No van adentro: el server los baja solo si el usuario activa el dictado (ver src/dictation/manifest.ts).
+  const downloaded = [
+    "-".repeat(72),
+    "Se bajan aparte, solo si activás el dictado",
+    "",
+    "Parakeet TDT 0.6B v3, de NVIDIA · CC-BY-4.0 (https://creativecommons.org/licenses/by/4.0/)",
+    "  https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3",
+    "  Se usa la conversión a ONNX cuantizada a int8 del proyecto sherpa-onnx.",
+    "sherpa-onnx 2.0.4, del proyecto next-gen Kaldi · Apache-2.0 (https://www.apache.org/licenses/LICENSE-2.0)",
+    "  https://github.com/k2-fsa/sherpa-onnx",
+    "ONNX Runtime, de Microsoft (viene con sherpa-onnx) · MIT · https://github.com/microsoft/onnxruntime",
+    "Silero VAD · MIT · https://github.com/snakers4/silero-vad",
+    "",
+  ].join("\n")
+  return [...head, ...body, downloaded].join("\n") + "\n"
 }

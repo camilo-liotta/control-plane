@@ -25,9 +25,9 @@ export function registerDictation(app: FastifyInstance, { db, dictation, port, e
     }
   }
 
-  const guard = <T>(reply: FastifyReply, fn: () => T) => {
+  const guard = async <T>(reply: FastifyReply, fn: () => T) => {
     try {
-      return fn()
+      return await fn()
     } catch (err) {
       return reply.code(400).send({ error: errorMessage(err) })
     }

@@ -46,6 +46,7 @@ function setup(over: { platform?: string; now?: () => number } = {}) {
       fs.mkdirSync(path.dirname(path.join(dictation.dir, file)), { recursive: true })
       fs.writeFileSync(path.join(dictation.dir, file), "x".repeat(size))
     }
+    fs.writeFileSync(path.join(dictation.dir, "installed.json"), JSON.stringify({ version: "t", files: {} }))
   }
   return { home, db: db as unknown as Db, dictation, changes, fakeInstall }
 }

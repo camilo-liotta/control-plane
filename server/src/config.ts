@@ -35,6 +35,8 @@ export const config = {
   compactHook: process.env.CONTROL_PLANE_COMPACT_HOOK
     ? path.resolve(process.env.CONTROL_PLANE_COMPACT_HOOK)
     : path.resolve(here, bundled ? "compact-hook.mjs" : "claude/compact-hook.mjs"),
+  /** El proceso hijo del motor de dictado (en el bundle queda al lado de server.mjs). */
+  dictationChild: path.resolve(here, bundled ? "dictation-engine.mjs" : "dictation/engine-child.mjs"),
   /** Lo pone la app de escritorio al lanzar el server, para reconocer al que lanzó ella. */
   launchId: process.env.CONTROL_PLANE_LAUNCH_ID || null,
   /** Secreto con el que la app de escritorio pide apagar el server (en Windows no hay SIGTERM). Sin él, no hay ruta. */

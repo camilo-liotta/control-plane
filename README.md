@@ -6,7 +6,7 @@ Reemplaza el copy-paste entre terminales y el chat que orquesta: los workers le 
 
 No reinventa nada: cada sesión es el `claude` que ya tenés instalado, con tu login, corriendo en modo headless. El dashboard le da una UI y un poco de estructura.
 
-Local por defecto: el panel solo escucha en 127.0.0.1. El acceso remoto es opcional (opt-in), solo dentro de tu tailnet de Tailscale, con dispositivos emparejados, sin Funnel ni exposición a internet o a la red local. No tiene cuentas propias, servicios externos ni telemetría. Lo único que sale a internet es lo que ya hace Claude Code (y `git clone` cuando agregás un marketplace de skills). La [app de escritorio](#actualizaciones) además consulta una vez por día si hay una versión nueva, y eso se apaga.
+Local por defecto: el panel solo escucha en 127.0.0.1. El acceso remoto es opcional (opt-in), solo dentro de tu tailnet de Tailscale, con dispositivos emparejados, sin Funnel ni exposición a internet o a la red local. No tiene cuentas propias, servicios externos ni telemetría. Lo único que sale a internet es lo que ya hace Claude Code (y `git clone` cuando agregás un marketplace de skills). La [app de escritorio](#actualizaciones) además consulta una vez por día si hay una versión nueva, y eso se apaga. Y si activás el [dictado](#dictado), el motor de voz se baja una sola vez, cuando vos lo pedís.
 
 > *A local dashboard to run several Claude Code sessions in parallel, coordinated by an orchestrator session that drafts their prompts for your approval. The docs are in Spanish; issues and PRs in English are welcome.*
 
@@ -309,6 +309,20 @@ Atajos: <kbd>Ctrl</kbd>/<kbd>⌘</kbd> + <kbd>K</kbd> para saltar a cualquier se
 ### Sonidos
 
 El parlante, al lado de la campana, configura los **sonidos de la Bandeja**, aparte de los avisos del sistema. Hay un sonido distinto por tipo de aviso (te necesita, resultado, bloqueado, propuestas listas, compactación y error), todos suaves, elegible entre varios y con botón para escucharlo. También hay volumen y la opción de que suenen solo si no estás mirando el dashboard. Se guardan en ese navegador, así que la PC y la Mac pueden tener los suyos. El navegador no deja sonar nada hasta que tocás la página una vez.
+
+### Dictado
+
+El dictado transcribe **en tu máquina**: el audio no sale. Para eso hace falta un motor de voz que no viene incluido. Se baja **una sola vez y solo cuando lo pedís con un clic**:
+
+| Qué | De dónde | Pesa |
+| --- | --- | --- |
+| [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) 2.0.4, el paquete de tu plataforma | `registry.npmjs.org` | 9 a 12 MB |
+| [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) de NVIDIA, en int8 | `huggingface.co` | 670 MB |
+| [Silero VAD](https://github.com/snakers4/silero-vad) (detecta cuándo hablás) | `github.com` | 0,6 MB |
+
+Ocupa unos 710 MB en `dictation/`, dentro de la carpeta de datos (`~/.control-plane`). Las direcciones y el sha256 de cada archivo están fijos en el código: un archivo que no coincide no se usa. Una descarga cortada o cancelada sigue desde donde quedó, y se puede borrar todo desde el dashboard.
+
+Hay motor para Linux x64, macOS (Apple Silicon e Intel) y Windows x64. Mientras dictás usa alrededor de 1,1 GB de memoria y hasta 4 núcleos; se apaga solo a los 5 minutos sin uso. Por ahora no se puede dictar desde el [acceso remoto](#acceso-remoto-tailscale).
 
 ### Tareas para vos
 
@@ -623,6 +637,7 @@ server/   Node 24 + Fastify: procesos claude, cola, MCP, API y WebSocket
   src/accounts.ts       cuentas (directorios de configuración de Claude Code)
   src/compaction.ts     compactación moldeable (borrador, selección, hooks)
   src/tools.ts          skills, plugins y MCP
+  src/dictation/        dictado: descarga verificada del motor de voz y su proceso hijo
   src/skill-market.ts   marketplaces de skills y skills con IA
   src/overview.ts       resumen del proyecto (git, tokens, última actividad)
   src/clis.ts           catálogo de CLIs, sus logins e instalaciones
@@ -662,3 +677,5 @@ Todo el que participa sigue el [código de conducta](CODE_OF_CONDUCT.md).
 ## Licencia
 
 [MIT](LICENSE).
+
+El [dictado](#dictado) baja aparte, si lo activás, componentes de terceros con sus propias licencias: **Parakeet TDT 0.6B v3** de NVIDIA ([CC-BY-4.0](https://creativecommons.org/licenses/by/4.0/); se usa la conversión a ONNX int8 del proyecto sherpa-onnx), **sherpa-onnx** ([Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0)), **ONNX Runtime** y **Silero VAD** (MIT).

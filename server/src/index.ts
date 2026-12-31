@@ -287,7 +287,7 @@ async function main() {
     return a ? apps.view(a) : null
   }
   const environments = new Environments({ db, hub, sessions, app: appView })
-  const dictation = new Dictation({ home: config.home, db, onChange: (status) => hub.broadcast({ type: "dictation", status }) })
+  const dictation = new Dictation({ home: config.home, db, childScript: config.dictationChild, onChange: (status) => hub.broadcast({ type: "dictation", status }) })
   const deps = { db, hub, sessions, catalogs, orchestration, afk, attachments, accounts, compaction, tools, overview: new Overview(db), skillMarket, clis, tasks, logins, secretRequests, environments, editor: new Editor({ home: config.home }), apps, dictation }
   // `remote` se crea más abajo: se lee recién al armar cada resumen.
   hub.setSummary(() => desktopSummary({ ...deps, remote: () => remote.control.active }))
@@ -374,6 +374,8 @@ async function main() {
     clis.dispose()
     tasks.dispose()
     logins.dispose()
+    // Corta una descarga (queda para retomar) y mata al motor de voz.
+    await dictation.close().catch(() => {})
     hub.dispose()
     // El acceso remoto primero: nadie entra mientras se cierra lo demás (y `enabled` queda guardado para el próximo arranque).
     await remote.control.shutdown().catch(() => {})
