@@ -126,7 +126,9 @@ Taggeá un commit de `main` con los mismos `.github/workflows/` que `main` tiene
 - Seguí el estilo del código que tocás: mismos nombres, mismos patrones, comentarios solo donde hacen falta. Nada de frameworks nuevos sin charlarlo antes.
 - Los textos de la UI van en castellano rioplatense (voseo), con el mismo tono del resto.
 - El dashboard es 100% local: nada de telemetría, servicios externos ni cuentas propias. Solo habla con Claude Code y con tu navegador.
-  - La única excepción: la app de escritorio consulta una vez al día los releases de este repo en GitHub para avisarte si hay una versión nueva. No manda ningún dato tuyo (solo un User-Agent con su versión) y se apaga en el menú del ícono → **Buscar actualizaciones**. El server y la web no salen a internet.
+  - Excepción 1: la app de escritorio consulta una vez al día los releases de este repo en GitHub para avisarte si hay una versión nueva. No manda ningún dato tuyo (solo un User-Agent con su versión) y se apaga en el menú del ícono → **Buscar actualizaciones**.
+  - Excepción 2: el [dictado](README.md#dictado) necesita un motor de voz local. El server lo baja (~690 MB, de registry.npmjs.org, huggingface.co y github.com) **una sola vez y solo cuando el usuario lo pide con un clic**, con las URLs y los sha256 fijos en `server/src/dictation/manifest.ts`. No manda ningún dato tuyo. Nada se baja ni se consulta por su cuenta.
+  - Fuera de esas dos, el server y la web no salen a internet.
 - Si el cambio se ve desde afuera, actualizá el README.
 
 Al contribuir aceptás que tu código se publique con la [licencia MIT](LICENSE) del proyecto y que seguís el [código de conducta](CODE_OF_CONDUCT.md).

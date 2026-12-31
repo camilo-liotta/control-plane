@@ -65,9 +65,10 @@ describe("el server empaquetado", () => {
   })
 
   it("trae lo que necesita la app", () => {
-    assert.deepEqual(fs.readdirSync(app).sort(), [".control-plane-bundle", "THIRD_PARTY_LICENSES", "compact-hook.mjs", "server.mjs", "web"])
+    assert.deepEqual(fs.readdirSync(app).sort(), [".control-plane-bundle", "THIRD_PARTY_LICENSES", "compact-hook.mjs", "dictation-engine.mjs", "server.mjs", "web"])
     const licenses = fs.readFileSync(path.join(app, "THIRD_PARTY_LICENSES"), "utf8")
     for (const name of ["fastify@", "@modelcontextprotocol/sdk@", "zod@", "ws@"]) assert.ok(licenses.includes(`\n${name}`), name)
+    for (const name of ["Parakeet TDT 0.6B v3, de NVIDIA · CC-BY-4.0", "sherpa-onnx 2.0.4"]) assert.ok(licenses.includes(name), name)
   })
 
   it("responde el health", async () => {
