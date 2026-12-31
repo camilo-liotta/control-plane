@@ -1575,7 +1575,7 @@ export class SessionManager extends EventEmitter<{
       const ev = e.event
       if (ev.kind !== "user" || ev.text.startsWith("/")) continue
       const files = (ev.attachments ?? []).map((a) => this.db.getAttachment(a.id)).filter((a): a is AttachmentRecord => a !== null)
-      const text = ev.subagents?.length ? withSubagents(ev.text, ev.subagents) : ev.text
+      const text = ev.subagents?.length ? withSubagents(ev.text, ev.subagents, { promptReview: this.db.getProject(this.db.getSession(id)?.projectId ?? "")?.settings.promptReview }) : ev.text
       out.push({ text, opts: { origin: ev.origin, attachments: files, ...(ev.draftId ? { draftId: ev.draftId } : {}) } })
     }
     return out

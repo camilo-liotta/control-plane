@@ -17,7 +17,21 @@ export type TaskState =
   | "reported_blocked"
   | "reported_partial"
 
+/**
+ * Equipo con el que trabaja la orquestadora del proyecto.
+ * solo: como siempre. medio: implementador + 2 judges ciegos. completo: suma red team, verificador y revisor de calidad.
+ */
+export type TeamLevel = "solo" | "medio" | "completo"
+
 export interface ProjectSettings {
+  /** Equipo de la orquestadora (por defecto "solo"). */
+  teamLevel: TeamLevel
+  /** Claves de especialistas activos para el proyecto (vacío = todos los del catálogo). */
+  teamSpecialists: string[]
+  /** Criterios del proyecto para el equipo (stack, foco del red team, qué es crítico). Se suman a las reglas de cada rol. */
+  teamInstructions: string
+  /** Si un revisor de prompts tiene que aprobar los prompts de los subagentes antes de que el worker los lance. */
+  promptReview: boolean
   /** Ventana (segundos) para agrupar resultados que llegan casi juntos. */
   batchWindowSec: number
   /** Si la orquestadora puede editar archivos (por defecto no). */

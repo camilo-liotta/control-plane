@@ -420,6 +420,20 @@ Las sesiones usan subagentes como siempre (la herramienta Agent de Claude Code).
 
 La orquestadora puede **pedirle a un worker subagentes específicos** en sus propuestas: nombre, rol, tarea, reglas (cláusulas), modelo, si corre en paralelo y si es de solo lectura. Aparecen en la tarjeta de la propuesta, los podés editar antes de enviar, y el worker los lanza tal cual.
 
+### El equipo de la orquestadora
+
+Cada proyecto elige con qué equipo trabaja su orquestadora, al crearlo o después en **Ajustes del proyecto**:
+
+- **Solo la orquestadora** (por defecto): propone y los workers ejecutan, sin revisores automáticos.
+- **Equipo medio**: un implementador (una sesión worker) y 2 judges ciegos que revisan lo que sale.
+- **Equipo completo**: suma red team, verificador contra la spec y revisor de legibilidad y resiliencia.
+
+Con equipo medio o completo también elegís los **especialistas por área** (seguridad, base de datos, UX y accesibilidad, testing…): revisores de solo lectura, cada uno con su checklist. La orquestadora pide los que corresponden a lo que toca cada cambio.
+
+En **Criterios del proyecto para el equipo** contás qué es crítico y qué tienen que exigir los revisores. El equipo, los especialistas y los criterios se aplican al reiniciar la orquestadora.
+
+Aparte, **Revisar los prompts de los subagentes** hace que un revisor apruebe o rechace cada prompt antes de que el worker lance los subagentes. Vale desde el próximo prompt que se envíe.
+
 ### En segundo plano: lo que una sesión deja corriendo
 
 Las sesiones suelen dejar cosas andando: un servidor (`Bash` con `run_in_background`) o una escucha (`Monitor`, que corre un comando y le pasa a la sesión cada línea como un evento). En el panel de la sesión, **En segundo plano** junta eso con lo programado (crons, `/loop`, rutinas):
@@ -622,7 +636,7 @@ Variables de entorno (opcionales):
 | `CONTROL_PLANE_ALLOW_4700` | — | Solo la app de desarrollo: con `1` acepta el puerto 4700 |
 | `CONTROL_PLANE_ALLOW_REAL_HOME` | — | Solo la app de desarrollo: con `1` acepta `~/.control-plane` como carpeta de datos |
 
-Por proyecto (menú del tablero → Configuración): auto-envío, ventana de agrupación, si la orquestadora puede editar, qué hacer cuando Claude va a compactar solo, modelo y esfuerzo por defecto, e instrucciones extra para los workers y para la orquestadora. Las instrucciones aplican al iniciar o reanudar cada sesión.
+Por proyecto (menú del tablero → Configuración): auto-envío, ventana de agrupación, si la orquestadora puede editar, el [equipo de la orquestadora](#el-equipo-de-la-orquestadora) (nivel, especialistas, criterios y revisión de prompts), qué hacer cuando Claude va a compactar solo, modelo y esfuerzo por defecto, e instrucciones extra para los workers y para la orquestadora. Las instrucciones aplican al iniciar o reanudar cada sesión.
 
 El estado del dashboard es local de cada máquina: el repo solo tiene el código. En la PC y en la Mac cada uno tiene su propia base en `~/.control-plane`.
 

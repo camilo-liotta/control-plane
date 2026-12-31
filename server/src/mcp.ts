@@ -33,8 +33,12 @@ const subagentSchema = z
   .array(
     z.object({
       name: z.string().describe("Nombre corto del subagente, en minúsculas y con guiones (ej. revisor-sql)."),
-      role: z.string().describe("Quién es y en qué se especializa."),
-      task: z.string().describe("Qué tiene que hacer, concreto."),
+      specialist: z
+        .string()
+        .optional()
+        .describe("Clave de un especialista del catálogo (ver «Especialistas por área» de tu protocolo): el servidor completa su rol, rúbrica, reglas y modelo. Con esto alcanza con name y task."),
+      role: z.string().optional().describe("Quién es y en qué se especializa (no hace falta con specialist)."),
+      task: z.string().describe("Qué tiene que hacer, concreto (con specialist: qué cambio revisar y contra qué)."),
       rules: z.array(z.string()).optional().describe("Cláusulas o restricciones que tiene que respetar."),
       model: z.string().optional().describe("Modelo del subagente: un alias o valor del catálogo de la cuenta, como haiku, sonnet u opus (si no, usa el del worker)."),
       background: z.boolean().optional().describe("true: corre en paralelo mientras el worker sigue con otra cosa."),

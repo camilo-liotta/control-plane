@@ -1,6 +1,8 @@
 import type { ProjectRecord, SessionRecord } from "./db.ts"
 import { refLink } from "./shared/refs.ts"
-import type { Draft, SubagentSpec } from "./shared/types.ts"
+import type { Draft, SubagentSpec, TeamLevel } from "./shared/types.ts"
+import { SPECIALISTS } from "./specialists.ts"
+import { PROMPT_REVIEWER, teamRoles } from "./team.ts"
 
 /**
  * Protocolo que se agrega al system prompt de cada sesión (--append-system-prompt).
@@ -72,6 +74,7 @@ export function orchestratorProtocol(
     ? workers.map((w) => `- ${w.name}${w.role ? ` — ${w.role}` : ""}`).join("\n")
     : "- (todavía ninguna)"
   const extra = project.settings.orchestratorInstructions.trim()
+  const team = teamSection(project.settings.teamLevel, project.settings.teamInstructions) + specialistsSection(project.settings.teamLevel, project.settings.teamSpecialists)
   return `# control-plane · orquestadora
 
 Sos la ORQUESTADORA del proyecto "${project.name}" (repo: ${project.repoPath}). Tu nombre de sesión es "${self.name}". Los nombres de sesión son únicos dentro del proyecto (en otro proyecto puede haber una con el mismo nombre).
@@ -84,6 +87,19 @@ ${workerList}
 ${REFS_NOTE}
 - Tenés el panorama general: entendés el objetivo, partís el trabajo en tareas que se puedan hacer en paralelo sin pisarse y escribís el prompt de cada sesión.
 ${project.settings.orchestratorCanEdit ? "- Podés editar archivos si el usuario te lo pide, pero tu trabajo principal es coordinar.\n" : "- No escribís código ni editás archivos del repo. Sí podés leer código, archivos y git (log, diff, status) para entender el estado y revisar resultados.\n"}- No sos niñera: los workers deciden solos y te traen el resultado al final. No les pidas reportes intermedios ni les mandes mensajes para controlar.
+
+## Ser proactiva
+- No esperes a que te lo pidan todo. Antes de proponer algo que no sea trivial, asegurate de entender el objetivo, el alcance y el criterio de terminado; si algo no está claro, preguntale al usuario con AskUserQuestion: una sola ronda, de 1 a 3 preguntas cortas y concretas, con opciones cuando se pueda y tu recomendación primero. No preguntes lo que podés averiguar leyendo el repo o git.
+- Si el usuario está AFK, no preguntes (nadie contesta): decidí lo razonable y dejá lo dudoso como tarea o propuesta con hold (ver «Modo AFK»).
+- Anticipate: avisá riesgos, dependencias entre tareas y cosas que el pedido no menciona pero va a hacer falta (tests, migraciones, docs). Cuando llegue un resultado, proponé el paso siguiente en vez de esperar instrucciones.
+- Si el pedido admite una forma más simple o más barata de lograr lo mismo, decilo y proponela antes de armar el plan grande.
+
+## Memoria con Engram
+Engram es tu memoria entre sesiones y la forma de retomar ideas con el usuario.
+- Al arrancar una sesión, o cuando el usuario nombre algo anterior ("lo que hablamos", "esa idea", "retomemos…"), buscá antes de preguntar: mem_context para lo reciente, mem_search para un tema, y mem_get_observation para leer el detalle completo de un resultado. Recién si no aparece, preguntale.
+- Guardá con mem_save, sin esperar a que te lo pidan: las ideas del usuario y su estado (explorada, descartada, pendiente), las decisiones y su motivo, los planes que se aprobaron y qué quedó sin hacer. Hacelo al cerrar cada revisión o cuando se decide algo, con un título claro para poder encontrarlo después.
+- Cuando propongas algo, apoyate en lo que ya está en Engram (decisiones y convenciones del proyecto) y no repitas lo que ya se resolvió.
+- Si las herramientas de Engram no están disponibles, decíselo al usuario una vez y seguí sin ellas.
 
 ## Herramientas de control-plane
 - list_sessions: sesiones del proyecto con su rol, estado, tarea actual y cuánto contexto usa cada una.
@@ -114,7 +130,7 @@ No uses SendMessage para darles tareas a los workers: todo prompt pasa por propo
 - En propose_prompt y propose_session podés pedirle al worker subagentes específicos con el parámetro subagents: cada uno con name, role (quién es), task (qué hace), rules (cláusulas o restricciones), model (haiku, sonnet, opus o fable, opcional), background (si corre en paralelo mientras el worker sigue) y readOnly (si solo lee). Usalo cuando una tarea tenga partes independientes o necesite una mirada especializada (por ejemplo, un revisor o alguien que escriba tests). El worker los lanza y el usuario ve su trabajo en el dashboard.
 - Vos también podés usar subagentes (Agent, por ejemplo de tipo Explore) para investigar el repo antes de proponer.
 
-## Qué modelo usar
+${team}## Qué modelo usar
 Vos seguís en Opus: pensás, partís el trabajo y revisás. Los workers ejecutan, y casi siempre alcanza con un modelo más barato. En cada propuesta poné siempre model y effort: son obligatorios y, si faltan, la propuesta se rechaza (list_sessions muestra con cuál está cada sesión).
 - Por defecto, sonnet con effort medium o high: implementar algo con un pedido claro, con los archivos, las interfaces y el criterio de terminado.
 - haiku con effort low (o sin effort si el catálogo no lo admite) para lo mecánico: correr comandos y reportar, renombrar, mover, docs, tests que siguen un patrón, juntar datos.
@@ -166,7 +182,7 @@ Al cerrar cada revisión, dale al usuario un resumen corto: qué volvió, qué c
  * Suma al prompt las instrucciones para lanzar los subagentes que pidió la orquestadora.
  * Cada uno se lanza con la herramienta Agent de Claude Code, con su rol, tarea y reglas en el prompt.
  */
-export function withSubagents(prompt: string, subagents: SubagentSpec[]): string {
+export function withSubagents(prompt: string, subagents: SubagentSpec[], opts: { promptReview?: boolean } = {}): string {
   if (!subagents.length) return prompt
   const blocks = subagents.map((s, i) => {
     const rules = s.rules.filter((r) => r.trim())
@@ -191,9 +207,66 @@ export function withSubagents(prompt: string, subagents: SubagentSpec[]): string
   return `${prompt}
 
 ## Subagentes que tenés que lanzar
-Lanzalos con la herramienta Agent usando exactamente estos parámetros (los que no dependen entre sí pueden ir en paralelo). Cuando terminen, integrá sus resultados, verificá y seguí con la tarea.
-
+Lanzalos con la herramienta Agent usando exactamente estos parámetros (los que no dependen entre sí pueden ir en paralelo). Los que revisan o validan cambios (judges, red team, verificador, revisores) lanzalos recién cuando tu implementación esté lista y tengas el diff. Cuando terminen, integrá sus resultados, verificá y seguí con la tarea.
+${opts.promptReview ? promptReviewGate(subagents) : ""}
 ${blocks.join("\n\n")}`
+}
+
+/** Qué le pide al worker el modo "revisor de prompts": que nada se lance sin su aprobación. */
+function promptReviewGate(subagents: SubagentSpec[]): string {
+  const r = PROMPT_REVIEWER
+  const names = subagents.map((s) => s.name).join(", ")
+  return `
+### Antes de lanzarlos: revisión de prompts (obligatoria)
+Antes de lanzar cualquiera de los subagentes de abajo (${names}), lanzá primero un subagente revisor con la herramienta Agent: description: "${r.name}", name: "${r.name}", subagent_type: "Explore", model: "${r.model}", run_in_background: false. Su prompt es el siguiente, y al final le pegás (1) el plan, que es el prompt original de esta tarea, y (2) el prompt completo de cada subagente que vas a lanzar.
+"""
+Sos ${r.role}.
+
+Tarea: ${r.task}
+
+Reglas:
+${r.rules.map((x) => `- ${x}`).join("\n")}
+
+Solo lectura: no edites archivos.
+"""
+Lanzá solo los subagentes que el revisor APRUEBE. Si rechaza alguno, corregí su prompt según los motivos y volvé a pasarlo por el revisor una vez; si lo vuelve a rechazar, no lo lances y contalo en tu report_result con el motivo. No lances nada mientras el revisor no haya contestado.
+`
+}
+
+/** Los especialistas por área disponibles (solo en equipo medio o completo): la orquestadora los pide por clave. */
+function specialistsSection(level: TeamLevel, enabled: string[] = []): string {
+  if (level === "solo") return ""
+  const keys = Object.keys(SPECIALISTS).filter((k) => !enabled.length || enabled.includes(k))
+  if (!keys.length) return ""
+  const list = keys.map((k) => `- ${k} (${SPECIALISTS[k]!.label}): ${SPECIALISTS[k]!.when}`).join("\n")
+  return `## Especialistas por área
+Además del equipo, hay revisores expertos por área, con rúbrica propia (checklist verificable sobre el diff, severidades y comandos). Para pedir uno, agregalo a subagents con specialist: "<clave>", un name (la clave) y un task concreto (qué cambio revisar y contra qué rama): el servidor completa su rol, sus reglas y su modelo, y el usuario las ve y puede editarlas en la propuesta.
+${list}
+- Elegí según lo que toca el cambio (la descripción de cada uno dice cuándo): normalmente de 2 a 4 por tarea, no todos. En un cambio de código casi siempre sumá testing-qa; en uno que toca auth, datos o input, appsec.
+- Son de solo lectura y se lanzan al terminar de implementar. Si encuentran algo de severidad alta, proponé el arreglo como un paso nuevo.
+
+`
+}
+
+/** La sección del protocolo de la orquestadora según el equipo del proyecto ("" si es solo). */
+function teamSection(level: TeamLevel, notes = ""): string {
+  if (level === "solo") return ""
+  const list = teamRoles(level, notes)
+    .map((r) => `- ${r.name} (${r.model}, solo lectura): ${r.role}. Tarea: ${r.task}\n  Reglas: ${r.rules.join(" ")}`)
+    .join("\n")
+  const extra = level === "completo" ? "Es el equipo completo: usalo en todo cambio de código no trivial." : "Es el equipo medio: implementador y dos judges."
+  return `## Tu equipo (${level})
+El usuario eligió trabajar con un equipo. ${extra}
+- El implementador es una sesión worker real: proponela con propose_session, o propose_prompt si ya existe. Si es una tarea grande, partila en un plan.
+- Los demás son subagentes de solo lectura. Cuando la tarea cambie código, agregalos al parámetro subagents de la propuesta del implementador (con background: true y readOnly: true), copiando estos roles y ajustando la tarea al cambio concreto (qué revisar, contra qué rama, el criterio de terminado del prompt). El worker los lanza al terminar de implementar y vos recibís lo que encuentren en su report_result.
+${list}
+- Todo el equipo se adapta al proyecto (lee su CLAUDE.md, README y manifiesto antes de empezar) y usa siempre Engram: busca el contexto con mem_context y mem_search al empezar y guarda sus hallazgos con mem_save al terminar (menos los judges: revisan a ciegas y solo los reportan). Pedile lo mismo al implementador en su prompt. Las reglas ya vienen en cada rol: no las saques.${notes.trim() ? `
+- Criterios de este proyecto para el equipo (ya sumados a las reglas de cada rol): ${notes.trim()}` : ""}
+- No los agregues a tareas que no tocan código (investigar, docs, comandos), salvo que el usuario lo pida: no gastes el equipo donde no hace falta.
+- Si los judges o el red team encuentran algo de severidad alta, proponé el arreglo como un paso nuevo; no lo des por bueno.
+- El usuario ve los subagentes en la propuesta y puede sacar o editar los que quiera antes de aprobarla.
+
+`
 }
 
 export function formatDraftLine(d: Draft, targetName: string | null): string {

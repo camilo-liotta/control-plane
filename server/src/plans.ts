@@ -132,8 +132,8 @@ export class Plans {
       try {
         if (require) this.o.requireChoice(s.model, s.effort, { ...require, projectId })
         choice = this.o.checkChoice(projectId, s.model, s.effort, current)
-        // Con `require` los pasos vienen de la orquestadora: un modelo de subagente que no existe es un error.
-        subagents = normalizeSubagents(s.subagents, this.o.catalogFor(projectId), !!require)
+        // Con `require` los pasos vienen de la orquestadora: un modelo o un especialista que no existe es un error.
+        subagents = normalizeSubagents(s.subagents, this.o.catalogFor(projectId), !!require, this.db.getProject(projectId)?.settings)
       } catch (err) {
         throw new Error(`Paso ${i + 1}: ${errorMessage(err)}`)
       }
@@ -441,7 +441,7 @@ export class Plans {
       // En AFK el worker no tiene a quién preguntarle (también en los pasos de un plan que sigue solo).
       const afkLine = this.db.getProject(d.projectId)?.afk ? `${AFK_HEADER}\n\n` : ""
       try {
-        await this.sessions.send(target.id, afkLine + withSubagents(display, step.subagents), {
+        await this.sessions.send(target.id, afkLine + withSubagents(display, step.subagents, { promptReview: this.db.getProject(d.projectId)?.settings.promptReview }), {
           origin: "draft",
           draftId: d.id,
           draftTitle: d.title,
