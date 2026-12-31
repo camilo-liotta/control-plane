@@ -3,13 +3,15 @@
 import { fork, type ChildProcess } from "node:child_process"
 import os from "node:os"
 
+import type { FileStamp } from "./install.ts"
+
 /** Qué cargar y contra qué verificarlo. */
 export interface LoadSpec {
   dir: string
   addon: string
   model: { encoder: string; decoder: string; joiner: string; tokens: string }
   code: { path: string; bytes: number; sha256: string }[]
-  data: { path: string; bytes: number; sha256: string; seen?: { bytes: number; mtimeMs: number; ino: number } }[]
+  data: { path: string; bytes: number; sha256: string; seen?: FileStamp }[]
 }
 
 export class EngineError extends Error {
@@ -25,6 +27,8 @@ export interface EngineOptions {
   /** engine-child.mjs (en el bundle, dictation-engine.mjs al lado de server.mjs). */
   script: string
   spec: () => LoadSpec
+  /** Datos que el hijo tuvo que volver a verificar (cambió su fecha o inodo, pero el contenido es el mismo). */
+  onChecked?: (files: Record<string, FileStamp>) => void
   idleMs?: number
   threads?: number
   loadTimeoutMs?: number
@@ -41,10 +45,10 @@ interface Running {
   stderr: string
 }
 
-type Reply = { type: "loaded" | "text" | "failed"; id: number; text?: string; message?: string; code?: string }
+type Reply = { type: "loaded" | "text" | "failed"; id: number; text?: string; message?: string; code?: string; checked?: Record<string, FileStamp> }
 
-/** Lo que no tiene que heredar el hijo: cambiaría qué código nativo (o JS) se carga. */
-const DROPPED_ENV = ["LD_LIBRARY_PATH", "LD_PRELOAD", "DYLD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_FALLBACK_LIBRARY_PATH", "NODE_OPTIONS", "NODE_PATH"]
+/** Lo que no tiene que heredar el hijo: cambiaría qué código nativo (o JS) se carga. Sin distinguir mayúsculas (Windows). */
+const DROPPED_ENV = /^(LD_.*|DYLD_.*|NODE_OPTIONS|NODE_PATH|OPENSSL_CONF)$/i
 
 export class Engine {
   private running: Running | null = null
@@ -85,8 +89,7 @@ export class Engine {
   private start(): Running {
     // Antes de levantar nada: si no hay qué cargar, no hay proceso.
     const spec = this.opts.spec()
-    const env = { ...process.env }
-    for (const name of DROPPED_ENV) delete env[name]
+    const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !DROPPED_ENV.test(name)))
     const child = fork(this.opts.script, [], { env, execArgv: [], serialization: "advanced", stdio: ["ignore", "ignore", "pipe", "ipc"] })
     const running: Running = { child, loaded: Promise.resolve(), pending: new Map(), stderr: "" }
     this.running = running
@@ -106,7 +109,9 @@ export class Engine {
     child.on("error", (err) => gone(err.message))
     // "close" y no "exit": así ya llegó todo lo que escribió en stderr.
     child.on("close", (code, signal) => gone(signal ?? `código ${code}`))
-    running.loaded = this.request(running, { type: "load", threads: this.opts.threads ?? defaultThreads(), ...spec }, this.opts.loadTimeoutMs ?? 60_000).catch((err) => {
+    running.loaded = this.request(running, { type: "load", threads: this.opts.threads ?? defaultThreads(), ...spec }, this.opts.loadTimeoutMs ?? 60_000).then((reply) => {
+      if (reply.checked && Object.keys(reply.checked).length) this.opts.onChecked?.(reply.checked)
+    }, (err) => {
       this.kill(running, err.message)
       throw err
     })

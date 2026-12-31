@@ -12,9 +12,15 @@ import type { Download, Engine, EngineFile, Manifest, Pinned } from "./manifest.
 
 /** El registro de lo instalado: con qué tamaño, fecha e inodo quedó cada archivo al verificarlo. */
 export const INSTALLED = "installed.json"
+export interface FileStamp {
+  bytes: number
+  mtimeMs: number
+  ctimeMs: number
+  ino: number
+}
 export interface InstalledRecord {
   version: string
-  files: Record<string, { bytes: number; mtimeMs: number; ino: number }>
+  files: Record<string, FileStamp>
 }
 
 /** Margen que tiene que sobrar en el disco, además de lo que falta escribir. */
@@ -54,7 +60,9 @@ export function partialBytes(dir: string, manifest: Manifest, engine: Engine): n
 export async function install(opts: InstallOptions): Promise<void> {
   const { root, dir, manifest, engine, signal } = opts
   const partial = partialDir(dir)
-  fs.mkdirSync(root, { recursive: true })
+  // Solo para el usuario: de acá se carga código nativo.
+  fs.mkdirSync(root, { recursive: true, mode: 0o700 })
+  fs.chmodSync(root, 0o700)
   // Una instalación que dejó de servir (un archivo cambiado) se reaprovecha: lo que verifique no se baja de nuevo.
   if (fs.existsSync(dir) && !fs.existsSync(partial)) fs.renameSync(dir, partial)
   fs.rmSync(path.join(partial, INSTALLED), { force: true })
@@ -66,12 +74,17 @@ export async function install(opts: InstallOptions): Promise<void> {
     received += n
     opts.onProgress?.(received)
   }
+  // Cómo estaba cada archivo cuando se lo verificó: si al final no está igual, algo lo cambió.
+  const verified = new Map<string, FileStamp>()
   // Lo que ya está entero se vuelve a verificar; lo que está a medias cuenta como bajado.
   const pending: Download[] = []
   for (const d of all) {
     const file = path.join(partial, d.path)
-    if (await matches(file, d, signal)) report(d.bytes)
-    else {
+    const seen = await verifiedStamp(file, d, signal)
+    if (seen) {
+      verified.set(d.path, seen)
+      report(d.bytes)
+    } else {
       fs.rmSync(file, { force: true })
       const part = sizeOf(`${file}.part`) ?? 0
       if (part > d.bytes) fs.rmSync(`${file}.part`, { force: true })
@@ -85,15 +98,19 @@ export async function install(opts: InstallOptions): Promise<void> {
   const free = (opts.freeBytes ?? freeBytes)(root)
   if (free < need) throw new Error(`No hay espacio en el disco: hacen falta ${gb(need)} y hay ${gb(free)} libres en ${root}`)
 
-  for (const d of pending) await download(d, path.join(partial, d.path), opts, report)
+  for (const d of pending) verified.set(d.path, await download(d, path.join(partial, d.path), opts, report))
 
   await unpack(path.join(partial, ENGINE_TGZ), path.join(partial, "engine"), engine.files, signal)
   signal.throwIfAborted()
 
   const record: InstalledRecord = { version: manifest.version, files: {} }
-  for (const f of [...manifest.files.map((f) => f.path), ...engine.files.map((f) => `engine/${f.name}`)]) {
-    const s = fs.statSync(path.join(partial, f))
-    record.files[f] = { bytes: s.size, mtimeMs: s.mtimeMs, ino: s.ino }
+  for (const f of manifest.files) {
+    const file = path.join(partial, f.path)
+    if (!sameStamp(verified.get(f.path), stampOf(file))) {
+      fs.rmSync(file, { force: true })
+      throw new Error(`${f.path} cambió mientras se instalaba; se descartó`)
+    }
+    record.files[f.path] = verified.get(f.path)!
   }
   fs.writeFileSync(path.join(partial, INSTALLED), JSON.stringify(record))
   fs.rmSync(path.join(partial, ENGINE_TGZ), { force: true })
@@ -106,7 +123,7 @@ export async function install(opts: InstallOptions): Promise<void> {
 }
 
 /** Baja un archivo a `<file>.part` (retomando lo que haya), lo verifica y lo renombra. */
-async function download(d: Download, file: string, opts: InstallOptions, report: (n: number) => void) {
+async function download(d: Download, file: string, opts: InstallOptions, report: (n: number) => void): Promise<FileStamp> {
   const part = `${file}.part`
   fs.mkdirSync(path.dirname(file), { recursive: true })
   let have = sizeOf(part) ?? 0
@@ -150,12 +167,46 @@ async function download(d: Download, file: string, opts: InstallOptions, report:
       clearTimeout(timer)
     }
   }
-  if (!(await matches(part, d, opts.signal))) {
+  // Al disco antes de darlo por bueno: tras un corte de luz no puede quedar un nombre final sin su contenido.
+  await flush(part)
+  const hashed = await verifiedStamp(part, d, opts.signal)
+  if (!hashed) {
     fs.rmSync(part, { force: true })
     throw new Error(`${d.path} no coincide con el archivo esperado; se descartó`)
   }
   fs.renameSync(part, file)
+  // El renombre cambia el ctime; lo demás tiene que seguir igual que al calcular el hash.
+  const stamp = stampOf(file)
+  if (!stamp || !sameStamp({ ...hashed, ctimeMs: stamp.ctimeMs }, stamp)) throw new Error(`${d.path} cambió mientras se verificaba`)
+  return stamp
 }
+
+async function flush(file: string) {
+  const handle = await fs.promises.open(file, "r+")
+  try {
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
+}
+
+/** El sello del archivo si tiene el contenido esperado y no cambió mientras se lo leía. */
+async function verifiedStamp(file: string, want: Pinned, signal?: AbortSignal): Promise<FileStamp | null> {
+  const before = stampOf(file)
+  if (!before || !(await matches(file, want, signal))) return null
+  return sameStamp(before, stampOf(file)) ? before : null
+}
+
+function stampOf(file: string): FileStamp | null {
+  try {
+    const s = fs.statSync(file)
+    return { bytes: s.size, mtimeMs: s.mtimeMs, ctimeMs: s.ctimeMs, ino: s.ino }
+  } catch {
+    return null
+  }
+}
+
+const sameStamp = (a: FileStamp | null | undefined, b: FileStamp | null) => !!a && !!b && a.bytes === b.bytes && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs && a.ino === b.ino
 
 /** Que el archivo exista con ese tamaño y ese sha256. */
 export async function matches(file: string, want: Pinned, signal?: AbortSignal): Promise<boolean> {
@@ -190,7 +241,7 @@ export async function unpack(tgz: string, into: string, files: EngineFile[], sig
       if (data.length !== file.bytes || createHash("sha256").update(data).digest("hex") !== file.sha256) {
         throw new Error(`${file.name} no coincide con el archivo esperado`)
       }
-      fs.writeFileSync(path.join(into, file.name), data, { mode: 0o755 })
+      fs.writeFileSync(path.join(into, file.name), data, { mode: 0o755, flush: true })
       wanted.delete(name)
     }
     o += Math.ceil(size / 512) * 512

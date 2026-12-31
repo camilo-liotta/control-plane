@@ -60,7 +60,7 @@ export class Dictation {
     this.manifest = opts.manifest ?? MANIFEST
     this.pkg = this.manifest.engines[opts.platform ?? `${process.platform}-${process.arch}`] ?? null
     this.root = path.join(opts.home, "dictation")
-    this.runner = new Engine({ ...opts.engine, script: opts.childScript ?? "", spec: () => this.loadSpec() })
+    this.runner = new Engine({ ...opts.engine, script: opts.childScript ?? "", spec: () => this.loadSpec(), onChecked: (files) => this.remember(files) })
   }
 
   /** La carpeta instalada (solo existe entera: se arma aparte y se renombra). */
@@ -96,14 +96,28 @@ export class Dictation {
   private loadSpec(): LoadSpec {
     const pkg = this.pkg
     if (!pkg || this.job || !this.installed(pkg)) throw new EngineError("Falta bajar el motor de voz")
-    let record: InstalledRecord["files"] = {}
-    try {
-      record = (JSON.parse(fs.readFileSync(path.join(this.dir, INSTALLED), "utf8")) as InstalledRecord).files ?? {}
-    } catch {
-      // Sin registro, se vuelve a verificar todo.
-    }
+    const record = this.record()
     const { code, data } = this.wanted(pkg)
     return { dir: this.dir, addon: this.manifest.addon, model: MODEL_PATHS, code, data: data.map((f) => ({ ...f, seen: record[f.path] })) }
+  }
+
+  private record(): InstalledRecord["files"] {
+    try {
+      return (JSON.parse(fs.readFileSync(path.join(this.dir, INSTALLED), "utf8")) as InstalledRecord).files ?? {}
+    } catch {
+      // Sin registro, se vuelve a verificar todo.
+      return {}
+    }
+  }
+
+  /** Para no volver a calcular el hash de un modelo que solo cambió de fecha (copia, restauración). */
+  private remember(files: InstalledRecord["files"]) {
+    try {
+      const record: InstalledRecord = { version: this.manifest.version, files: { ...this.record(), ...files } }
+      fs.writeFileSync(path.join(this.dir, INSTALLED), JSON.stringify(record))
+    } catch {
+      // Se vuelve a verificar la próxima vez.
+    }
   }
 
   /** Levanta el motor y espera a que esté listo para transcribir. */

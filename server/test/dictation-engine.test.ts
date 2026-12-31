@@ -25,6 +25,10 @@ module.exports = {
   acceptWaveformOffline: (stream, wave) => { stream.wave = wave },
   decodeOfflineStream: (rec, stream) => {
     if (stream.wave.samples.length === 13) process.exit(7)
+    if (stream.wave.samples.length === 17) {
+      require("node:fs").writeFileSync(__dirname + "/../busy", "")
+      for (;;) {}
+    }
     stream.text = " " + stream.wave.samples.length + " muestras, " + rec.config.modelConfig.numThreads + " hilos, " + (process.env.LD_LIBRARY_PATH || "sin LD") + " "
   },
   getOfflineStreamResultAsJson: (stream) => JSON.stringify({ text: stream.text }),
@@ -73,9 +77,16 @@ const serve: Record<string, Buffer> = { "/engine.tgz": tgz, ...Object.fromEntrie
 let requests: { url: string; range?: string }[] = []
 /** Qué hacer con el próximo pedido del archivo grande. */
 let trouble: "cut" | "hang" | "no-range" | "corrupt" | null = null
+/** Corre una vez, antes de contestar el pedido de esa ruta. */
+let meanwhile: { url: string; run: () => void } | null = null
 let base = ""
 const server = http.createServer((req, res) => {
   requests.push({ url: req.url!, range: req.headers.range })
+  const change = meanwhile?.url === req.url ? meanwhile : null
+  if (change) {
+    meanwhile = null
+    change.run()
+  }
   let body = serve[req.url!]
   if (!body) return void res.writeHead(404).end()
   const big = req.url === `/${MODEL_PATHS.encoder}`
@@ -116,6 +127,7 @@ const manifest = (): Manifest => ({
 function setup(over: Partial<DictationOptions> = {}) {
   requests = []
   trouble = null
+  meanwhile = null
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "cp-dict-"))
   dirs.push(home)
   const settings = new Map<string, string>()
@@ -241,6 +253,19 @@ describe("dictado: descarga", () => {
     assert.equal(fs.existsSync(path.join(partial, `${MODEL_PATHS.encoder}.part`)), false)
   })
 
+  it("un archivo cambiado después de verificado y antes de terminar no queda instalado", async () => {
+    const { dictation } = setup()
+    const file = path.join(`${dictation.dir}.partial`, MODEL_PATHS.encoder)
+    // El encoder ya se verificó cuando se pide el decoder.
+    meanwhile = { url: `/${MODEL_PATHS.decoder}`, run: () => fs.writeFileSync(file, Buffer.alloc(BIG.length, "z")) }
+    const s = await installed(dictation)
+    assert.equal(s.state, "failed")
+    assert.match(s.error!, /cambió mientras se instalaba/)
+    assert.equal(fs.existsSync(dictation.dir), false)
+    assert.equal((await installed(dictation)).state, "ready")
+    assert.equal(sha(fs.readFileSync(path.join(dictation.dir, MODEL_PATHS.encoder))), sha(BIG))
+  })
+
   it("sin espacio en disco no baja nada", async () => {
     const { dictation } = setup({ freeBytes: () => 1000 })
     const s = await installed(dictation)
@@ -328,7 +353,18 @@ describe("dictado: el proceso hijo", () => {
     })
   }
 
-  it("si el server muere de golpe, el hijo no queda huérfano", async () => {
+  it("si solo cambió la fecha del modelo, se vuelve a verificar una vez y se anota", async () => {
+    const { dictation } = setup()
+    await installed(dictation)
+    const record = () => JSON.parse(fs.readFileSync(path.join(dictation.dir, "installed.json"), "utf8")).files[MODEL_PATHS.encoder]
+    const before = record()
+    fs.utimesSync(path.join(dictation.dir, MODEL_PATHS.encoder), new Date(), new Date(Date.now() - 100_000))
+    await dictation.load()
+    assert.notEqual(record().mtimeMs, before.mtimeMs)
+    assert.equal(dictation.status().state, "ready")
+  })
+
+  for (const [when, samples] of [["sin hacer nada", null], ["colgado adentro del código nativo", 17]] as const) it(`si el server muere de golpe con el hijo ${when}, no queda huérfano`, async () => {
     const { home, dictation } = setup()
     await installed(dictation)
     const script = path.join(home, "parent.mjs")
@@ -344,6 +380,7 @@ describe("dictado: el proceso hijo", () => {
       `import { Engine } from ${JSON.stringify(new URL("../src/dictation/engine.ts", import.meta.url).href)}
 const engine = new Engine({ script: ${JSON.stringify(childScript)}, spec: () => (${JSON.stringify(spec)}) })
 await engine.load()
+${samples ? `engine.transcribe(new Float32Array(${samples})).catch(() => {})` : ""}
 process.send(engine.pid)
 setInterval(() => {}, 1000)
 `
@@ -351,6 +388,7 @@ setInterval(() => {}, 1000)
     const parent = fork(script, [], { execArgv: [], stdio: ["ignore", "ignore", "inherit", "ipc"] })
     const pid = await new Promise<number>((r) => parent.once("message", (m) => r(m as number)))
     assert.ok(alive(pid))
+    if (samples) await until(() => fs.existsSync(path.join(dictation.dir, "busy")), "el hijo ocupado")
     parent.kill("SIGKILL")
     await until(() => !alive(pid), "el hijo terminó solo")
   })

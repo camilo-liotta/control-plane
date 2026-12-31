@@ -7,6 +7,22 @@ import { createHash } from "node:crypto"
 import fs from "node:fs"
 import { createRequire } from "node:module"
 import path from "node:path"
+import { Worker } from "node:worker_threads"
+
+// Sin server no queda nada que hacer. "disconnect" solo llega con el hilo libre, y el código nativo lo ocupa
+// (o se cuelga): otro hilo mira que el server siga vivo y, si no, mata este proceso.
+new Worker(
+  `const { workerData: parent } = require("node:worker_threads")
+  setInterval(() => {
+    try {
+      if (process.ppid === parent) return void process.kill(parent, 0)
+    } catch (err) {
+      if (err.code === "EPERM") return
+    }
+    process.kill(process.pid, "SIGKILL")
+  }, 1000)`,
+  { eval: true, workerData: process.ppid }
+).unref()
 
 let addon = null
 let recognizer = null
@@ -23,10 +39,25 @@ function sha256(file) {
   return hash.digest("hex")
 }
 
-/** El código nativo se revisa entero en cada carga; los datos, si cambiaron desde que se verificaron. */
+const stamp = (s) => ({ bytes: s.size, mtimeMs: s.mtimeMs, ctimeMs: s.ctimeMs, ino: s.ino })
+const same = (a, b) => !!a && !!b && a.bytes === b.bytes && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs && a.ino === b.ino
+
+/**
+ * Los datos se revisan si cambiaron desde que se verificaron; el código nativo, entero en cada carga y al
+ * final, justo antes de cargarlo. Devuelve los datos que hubo que volver a revisar (para anotarlos).
+ */
 function verify({ dir, code, data }) {
   const fail = (file) => {
     throw Object.assign(new Error(`${file} no coincide con el archivo verificado`), { code: "integrity" })
+  }
+  const checked = {}
+  for (const f of data) {
+    const file = path.join(dir, f.path)
+    const before = stamp(fs.statSync(file))
+    if (before.bytes !== f.bytes) fail(f.path)
+    if (same(f.seen, before)) continue
+    if (sha256(file) !== f.sha256 || !same(before, stamp(fs.statSync(file)))) fail(f.path)
+    checked[f.path] = before
   }
   // En la carpeta del motor no puede haber nada más: el sistema busca ahí las bibliotecas que carga el addon.
   const expected = new Set(code.map((f) => path.basename(f.path)))
@@ -35,18 +66,11 @@ function verify({ dir, code, data }) {
     const file = path.join(dir, f.path)
     if (fs.statSync(file).size !== f.bytes || sha256(file) !== f.sha256) fail(f.path)
   }
-  for (const f of data) {
-    const file = path.join(dir, f.path)
-    const s = fs.statSync(file)
-    if (s.size !== f.bytes) fail(f.path)
-    const seen = f.seen
-    if (seen && seen.bytes === s.size && seen.mtimeMs === s.mtimeMs && seen.ino === s.ino) continue
-    if (sha256(file) !== f.sha256) fail(f.path)
-  }
+  return checked
 }
 
 function load(m) {
-  verify(m)
+  const checked = verify(m)
   addon = createRequire(import.meta.url)(path.join(m.dir, "engine", m.addon))
   const file = (p) => path.join(m.dir, p)
   recognizer = addon.createOfflineRecognizer({
@@ -60,6 +84,7 @@ function load(m) {
     },
   })
   if (!recognizer) throw new Error("el motor no pudo cargar el modelo")
+  return checked
 }
 
 function transcribe(samples) {
@@ -72,8 +97,8 @@ function transcribe(samples) {
 process.on("message", (m) => {
   try {
     if (m.type === "load") {
-      load(m)
-      process.send({ type: "loaded", id: m.id })
+      const checked = load(m)
+      process.send({ type: "loaded", id: m.id, checked })
     } else if (m.type === "transcribe") {
       // Una copia propia: lo que llega del canal puede no estar alineado para el código nativo.
       process.send({ type: "text", id: m.id, text: transcribe(new Float32Array(m.samples)) })
