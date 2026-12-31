@@ -312,6 +312,14 @@ El parlante, al lado de la campana, configura los **sonidos de la Bandeja**, apa
 
 ### Dictado
 
+Hablás y el texto queda en el cuadro de mensaje, para que lo revises y lo mandes vos: **nunca se envía solo**.
+
+- **El micrófono** está al lado de Enviar, también con la sesión trabajando. Con **Alt+G** (⌥⌘G en la Mac), un toque empieza y otro termina; si lo mantenés apretado, grabás mientras lo apretás.
+- **Mientras dictás** se ve el nivel del micrófono y el tiempo, y lo que se va entendiendo aparece arriba del cuadro (lo provisorio, apagado). **Listo** (o Enter) lo pone donde estaba el cursor; **Cancelar** (o Esc) no deja nada.
+- **Al frenar** entra el texto tal cual se oyó y, en un momento, lo reemplaza la versión que limpia Claude (sin muletillas, repeticiones ni correcciones al vuelo). Mientras tanto Enviar espera. Si editás antes, no te lo pisa: te ofrece la limpia. Después, **Ver original** (o Ctrl+Z) vuelve atrás. Si no se pudo limpiar, dice por qué.
+- Si cambiás de sesión en medio, el dictado termina ahí y el texto queda en el borrador de la sesión donde empezaste.
+- En **Ajustes → Dictado** se apaga la limpieza (gasta un poco del uso de tu plan) y se borra el reconocedor.
+
 El dictado transcribe **en tu máquina**: el audio no sale. Para eso hace falta un motor de voz que no viene incluido. Se baja **una sola vez y solo cuando lo pedís con un clic**:
 
 | Qué | De dónde | Pesa |

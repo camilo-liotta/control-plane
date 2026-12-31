@@ -7,6 +7,7 @@ import { EscCounter, keysFor, matchShortcut, OTHER_SHORTCUTS, SHORTCUTS } from "
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
+import { cancelDictation, dictationEnter, dictationKeyDown, useDictation } from "@/lib/dictation"
 import { isEditable, inTerminal } from "@/lib/edit-keys"
 import { isMac } from "@/lib/nav"
 import { closeFloatingUnpinned, isFloatingOpen, openTaskCount, useFloatingTasks } from "@/lib/floating-tasks"
@@ -38,6 +39,8 @@ export function GlobalShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const ctx = { mac: isMac, editable: isEditable(e.target), terminal: inTerminal(e.target) }
+      const current = routeIds(here.current.location).sessionId
+      if (current && dictationEnter(current, e)) return
       const id = matchShortcut(e, ctx)
       if (id !== "interrupt") esc.current.reset()
       if (!id) return
@@ -90,12 +93,23 @@ export function GlobalShortcuts() {
           else floating.open(projectId)
           return
         }
+        case "dictate":
+          if (!sessionId || overlayOpen()) return
+          e.preventDefault()
+          dictationKeyDown(sessionId, e)
+          return
         case "jump-to-end":
           if (!sessionId) return
           e.preventDefault()
           jumpToEnd()
           return
         case "interrupt": {
+          // Dictando, Esc cancela el dictado y no cuenta para interrumpir el turno.
+          if (!e.defaultPrevented && !overlayOpen() && sessionId && useDictation.getState().active?.sessionId === sessionId && cancelDictation()) {
+            e.preventDefault()
+            esc.current.reset()
+            return
+          }
           const session = sessionId ? sessions[sessionId] : undefined
           // Con las tareas abiertas sin fijar, el Esc las cierra (y no cuenta para interrumpir).
           if (!e.defaultPrevented && !overlayOpen() && projectId && closeFloatingUnpinned(projectId)) {

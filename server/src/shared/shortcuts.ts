@@ -9,6 +9,9 @@
 // - En la terminal, nada: todas sus teclas son de la shell (Alt+flechas, Ctrl+K de readline…).
 // - Alt+P (⌥⌘P) abre las tareas para vos: Alt+T es la letra del menú Herramientas de Firefox, y Alt+F/E/D
 //   (menú del navegador, barra de direcciones) tampoco sirven. WebKitGTK no usa ninguna Alt+letra.
+// - Alt+G (⌥⌘G) dicta: G no es letra de ningún menú de Firefox (en castellano ni en inglés) ni de
+//   Chrome, y en la Mac ⌥⌘G no tiene uso del sistema. Con un toque empieza y termina; mantenido,
+//   se habla mientras se aprieta (lo resuelve lib/dictation).
 // - Las letras se reconocen por `code` (la tecla física): con ⌥ la Mac cambia `key` (⌥N es "˜").
 
 export type ShortcutId =
@@ -19,6 +22,7 @@ export type ShortcutId =
   | "next-needs-you"
   | "jump-to-end"
   | "tasks"
+  | "dictate"
   | "interrupt"
 
 export interface KeyLike {
@@ -55,6 +59,12 @@ export const SHORTCUTS: ShortcutInfo[] = [
   { id: "prev-session", label: "Sesión anterior del proyecto", keys: { linux: ["Alt", "↑"], mac: ["⌥", "⌘", "↑"] } },
   { id: "next-session", label: "Sesión siguiente del proyecto", keys: { linux: ["Alt", "↓"], mac: ["⌥", "⌘", "↓"] } },
   { id: "tasks", label: "Abrir o cerrar las tareas para vos del proyecto", keys: { linux: ["Alt", "P"], mac: ["⌥", "⌘", "P"] } },
+  {
+    id: "dictate",
+    label: "Dictar: un toque empieza y termina; mantenido, hablás mientras lo apretás",
+    keys: { linux: ["Alt", "G"], mac: ["⌥", "⌘", "G"] },
+    where: "en una sesión; Enter termina y Esc cancela",
+  },
   { id: "jump-to-end", label: "Ir a lo último del chat", keys: { linux: ["Alt", "⇧", "↓"], mac: ["⌥", "⌘", "⇧", "↓"] } },
   {
     id: "interrupt",
@@ -96,6 +106,7 @@ export function matchShortcut(e: KeyLike, ctx: KeyContext): ShortcutId | null {
     if (e.code === "ArrowDown") return e.shiftKey ? "jump-to-end" : "next-session"
     if (e.code === "KeyN" && !e.shiftKey) return "next-needs-you"
     if (e.code === "KeyP" && !e.shiftKey) return "tasks"
+    if (e.code === "KeyG" && !e.shiftKey) return "dictate"
     return null
   }
   if (e.key === "Escape" && plain(e) && !e.shiftKey) return e.repeat ? null : "interrupt"
