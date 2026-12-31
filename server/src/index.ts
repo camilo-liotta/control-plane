@@ -19,6 +19,7 @@ import { listLiveSessions, transcriptDir, type LiveSession } from "./claude/loca
 import { cleanRunRoot, runRootOf } from "./claude/run-files.ts"
 import { Db, type SessionRecord } from "./db.ts"
 import { desktopSummary } from "./desktop.ts"
+import { Dictation } from "./dictation/service.ts"
 import { Apps } from "./apps.ts"
 import { Editor } from "./editor.ts"
 import { localOnly } from "./http.ts"
@@ -286,7 +287,8 @@ async function main() {
     return a ? apps.view(a) : null
   }
   const environments = new Environments({ db, hub, sessions, app: appView })
-  const deps = { db, hub, sessions, catalogs, orchestration, afk, attachments, accounts, compaction, tools, overview: new Overview(db), skillMarket, clis, tasks, logins, secretRequests, environments, editor: new Editor({ home: config.home }), apps }
+  const dictation = new Dictation({ home: config.home, db, onChange: (status) => hub.broadcast({ type: "dictation", status }) })
+  const deps = { db, hub, sessions, catalogs, orchestration, afk, attachments, accounts, compaction, tools, overview: new Overview(db), skillMarket, clis, tasks, logins, secretRequests, environments, editor: new Editor({ home: config.home }), apps, dictation }
   // `remote` se crea más abajo: se lee recién al armar cada resumen.
   hub.setSummary(() => desktopSummary({ ...deps, remote: () => remote.control.active }))
 
