@@ -1,4 +1,20 @@
+<div align="center">
+
 # control-plane
+
+### Varias sesiones de Claude Code. Una sola orquestadora.
+
+Contale el objetivo. Ella arma los prompts, vos los aprobás y los workers trabajan en paralelo.
+
+[**Instalar**](#instalación-y-uso-diario) · [App de escritorio](#app-de-escritorio) · [Cómo se usa](#cómo-se-usa) · [Releases](https://github.com/camilo-liotta/control-plane/releases)
+
+<img src="docs/media/demo.gif" width="1000" alt="Demo: el usuario escribe un objetivo, la orquestadora propone cuatro prompts, los workers trabajan en paralelo en el mapa, uno hace una pregunta y los resultados vuelven a la orquestadora">
+
+<sub>La app real con un proyecto de ejemplo y sesiones simuladas. Funciona en Linux, macOS y Windows.</sub>
+
+</div>
+
+## Qué es
 
 Dashboard local para trabajar con varias sesiones de Claude Code en paralelo sobre un mismo repo, con una sesión **orquestadora** que tiene el panorama general y arma los prompts, y sesiones **worker** que trabajan solas y reportan al terminar.
 
