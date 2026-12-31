@@ -6,7 +6,7 @@ import path from "node:path"
 import type { Db } from "../db.ts"
 import type { DictationStatus } from "../shared/types.ts"
 import { errorMessage } from "../util.ts"
-import { Engine, EngineError, type EngineOptions, type LoadSpec } from "./engine.ts"
+import { Engine, EngineError, type EngineOptions, type LoadSpec, type Speech } from "./engine.ts"
 import { install, INSTALLED, partialBytes, sizeOf, type InstalledRecord, type InstallOptions } from "./install.ts"
 import { MANIFEST, MODEL_PATHS, type Engine as EnginePackage, type Manifest } from "./manifest.ts"
 
@@ -52,6 +52,8 @@ export class Dictation {
   /** La descarga en curso, si hay una. */
   private job: { abort: AbortController; done: Promise<void>; received: number } | null = null
   private failure: string | null = null
+  /** Con el server apagándose no se vuelve a levantar el motor. */
+  private closed = false
   private readonly opts: DictationOptions
   private readonly tokens = new Map<string, { sessionId: string; expires: number }>()
 
@@ -130,12 +132,18 @@ export class Dictation {
     return this.checked(() => this.runner.transcribe(samples))
   }
 
+  /** El detector de voz (ver Engine.speech). */
+  speech(type: "vad-reset" | "vad-feed" | "vad-flush", samples?: Float32Array): Promise<Speech> {
+    return this.checked(() => this.runner.speech(type, samples))
+  }
+
   get enginePid(): number | null {
     return this.runner.pid
   }
 
   /** Si lo instalado no verifica, deja de estar listo (y se ofrece bajarlo de nuevo). */
   private async checked<T>(run: () => Promise<T>): Promise<T> {
+    if (this.closed) throw new EngineError("el motor de voz se cerró")
     try {
       return await run()
     } catch (err) {
@@ -212,6 +220,7 @@ export class Dictation {
 
   /** Al apagar el server. */
   async close() {
+    this.closed = true
     this.job?.abort.abort()
     await this.job?.done
     this.runner.close()

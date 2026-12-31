@@ -32,6 +32,24 @@ module.exports = {
     stream.text = " " + stream.wave.samples.length + " muestras, " + rec.config.modelConfig.numThreads + " hilos, " + (process.env.LD_LIBRARY_PATH || "sin LD") + " "
   },
   getOfflineStreamResultAsJson: (stream) => JSON.stringify({ text: stream.text }),
+  // El detector: hay voz mientras la ventana empieza con algo distinto de cero; la frase termina con la primera que no.
+  createVoiceActivityDetector: (config) => ({ window: config.sileroVad.windowSize, fed: 0, start: null, queue: [] }),
+  voiceActivityDetectorAcceptWaveform: (d, samples) => {
+    if (samples.length !== d.window) process.exit(8)
+    if (samples[0]) d.start ??= d.fed
+    else if (d.start !== null) module.exports.voiceActivityDetectorFlush(d)
+    d.fed += samples.length
+  },
+  voiceActivityDetectorIsEmpty: (d) => d.queue.length === 0,
+  voiceActivityDetectorIsDetected: (d) => d.start !== null,
+  voiceActivityDetectorFront: (d) => d.queue[0],
+  voiceActivityDetectorPop: (d) => { d.queue.shift() },
+  voiceActivityDetectorFlush: (d) => {
+    if (d.start !== null) d.queue.push({ start: d.start, samples: new Float32Array(d.fed - d.start) })
+    d.start = null
+  },
+  voiceActivityDetectorReset: (d) => { d.start = null; d.fed = 0 },
+  voiceActivityDetectorClear: (d) => { d.queue.length = 0 },
 }
 `
 
@@ -96,7 +114,8 @@ const server = http.createServer((req, res) => {
   if (match && !(big && trouble === "no-range")) from = Number(match[1])
   res.writeHead(from ? 206 : 200, { "content-length": body.length - from, ...(from ? { "content-range": `bytes ${from}-${body.length - 1}/${body.length}` } : {}) })
   if (big && (trouble === "cut" || trouble === "hang")) {
-    res.write(body.subarray(from, from + 100_000), () => trouble === "cut" && res.destroy())
+    // Con un respiro antes de cortar: si no, a veces se pierde lo que el cliente todavía no leyó.
+    res.write(body.subarray(from, from + 100_000), () => trouble === "cut" && void setTimeout(() => res.destroy(), 100))
     return
   }
   res.end(body.subarray(from))
@@ -303,6 +322,20 @@ describe("dictado: el proceso hijo", () => {
     }
   })
 
+  it("corta en frases por ventanas enteras, aunque el audio llegue partido", async () => {
+    const { dictation } = setup()
+    await installed(dictation)
+    const process = (await dictation.speech("vad-reset")).process
+    const audio = new Float32Array(512 * 4)
+    audio.fill(0.5, 0, 512 * 3)
+    // 700 muestras: una ventana y un resto, que se completa con lo que sigue.
+    assert.deepEqual(await dictation.speech("vad-feed", audio.subarray(0, 700)), { segments: [], speechStart: 0, process })
+    assert.deepEqual(await dictation.speech("vad-feed", audio.subarray(700)), { segments: [{ start: 0, end: 1536 }], speechStart: null, process })
+    await dictation.speech("vad-reset")
+    assert.equal((await dictation.speech("vad-feed", audio.subarray(0, 1024))).speechStart, 0)
+    assert.deepEqual((await dictation.speech("vad-flush")).segments, [{ start: 0, end: 1024 }])
+  })
+
   it("si se cae, falla ese pedido y el siguiente lo vuelve a levantar", async () => {
     const { dictation } = setup({ engine: { threads: 2 } })
     await installed(dictation)
@@ -328,6 +361,8 @@ describe("dictado: el proceso hijo", () => {
     const other = dictation.enginePid!
     await dictation.close()
     await until(() => !alive(other), "muerto al cerrar")
+    await assert.rejects(dictation.transcribe(new Float32Array(5)), /se cerró/)
+    assert.equal(dictation.enginePid, null, "cerrado no vuelve a levantarse")
   })
 
   for (const [what, change] of [

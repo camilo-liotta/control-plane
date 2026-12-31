@@ -324,6 +324,10 @@ Ocupa unos 710 MB en `dictation/`, dentro de la carpeta de datos (`~/.control-pl
 
 Hay motor para Linux x64, macOS (Apple Silicon e Intel) y Windows x64. Mientras dictás usa alrededor de 1,1 GB de memoria y hasta 4 núcleos; se apaga solo a los 5 minutos sin uso. Por ahora no se puede dictar desde el [acceso remoto](#acceso-remoto-tailscale).
 
+**Mientras hablás** el texto va apareciendo (medio segundo detrás de la voz, en la máquina donde se probó) y **al frenar** llega primero tal como lo entendió el motor y, uno o dos segundos después (unos tres para un minuto de audio), limpio: sin muletillas, con las correcciones claras resueltas ("no, perdón…"), los signos de pregunta y los términos técnicos bien escritos. Un dictado a la vez, de hasta 10 minutos.
+
+**La limpieza la hace Claude** (Sonnet) con la cuenta del proyecto y consume de su uso. A Claude le llega **solo el texto**, nunca el audio, con un poco de contexto para que reconozca los nombres: el proyecto, los nombres de sus sesiones, la rama y las últimas líneas de la conversación. Es un proceso aparte, sin herramientas ni historial: no toca tus sesiones. Si no se puede (sin login, sin uso, sin conexión, tarda demasiado o la respuesta no parece una limpieza) te queda el texto sin limpiar, y se puede apagar en los ajustes. Ni el audio ni el texto se guardan: no van a disco, a la base ni a los logs.
+
 ### Tareas para vos
 
 Cuando una sesión necesita algo que no puede hacer ella (un login, algo en una web, aprobar o configurar algo en otro sistema, conseguir un dato), no lo deja perdido en su chat: crea una **tarea para vos** en el tablero del proyecto.

@@ -26,6 +26,11 @@ new Worker(
 
 let addon = null
 let recognizer = null
+let detector = null
+/** El corte en frases (Silero): muestras que todavía no llenan una ventana, cuántas se le pasaron y dónde empezó la voz en curso. */
+let vad = { rest: new Float32Array(0), fed: 0, speechStart: null }
+
+const WINDOW = 512
 
 function sha256(file) {
   const hash = createHash("sha256")
@@ -84,7 +89,45 @@ function load(m) {
     },
   })
   if (!recognizer) throw new Error("el motor no pudo cargar el modelo")
+  detector = addon.createVoiceActivityDetector(
+    {
+      sileroVad: { model: file(m.model.vad), threshold: 0.5, minSilenceDuration: 0.6, minSpeechDuration: 0.25, windowSize: WINDOW, maxSpeechDuration: 20 },
+      sampleRate: 16000,
+      numThreads: 1,
+      debug: 0,
+    },
+    60
+  )
+  if (!detector) throw new Error("el motor no pudo cargar el detector de voz")
   return checked
+}
+
+/** Las frases que el detector dio por terminadas, en muestras desde el último reinicio. */
+function closed() {
+  const segments = []
+  while (!addon.voiceActivityDetectorIsEmpty(detector)) {
+    const s = addon.voiceActivityDetectorFront(detector, false)
+    segments.push({ start: s.start, end: s.start + s.samples.length })
+    addon.voiceActivityDetectorPop(detector)
+    vad.speechStart = null
+  }
+  return segments
+}
+
+function feed(samples) {
+  const all = new Float32Array(vad.rest.length + samples.length)
+  all.set(vad.rest)
+  all.set(samples, vad.rest.length)
+  const segments = []
+  let at = 0
+  for (; at + WINDOW <= all.length; at += WINDOW) {
+    addon.voiceActivityDetectorAcceptWaveform(detector, all.slice(at, at + WINDOW))
+    vad.fed += WINDOW
+    segments.push(...closed())
+    if (addon.voiceActivityDetectorIsDetected(detector)) vad.speechStart ??= vad.fed - WINDOW
+  }
+  vad.rest = all.slice(at)
+  return segments
 }
 
 function transcribe(samples) {
@@ -99,6 +142,17 @@ process.on("message", (m) => {
     if (m.type === "load") {
       const checked = load(m)
       process.send({ type: "loaded", id: m.id, checked })
+    } else if (m.type === "vad-reset") {
+      addon.voiceActivityDetectorReset(detector)
+      addon.voiceActivityDetectorClear(detector)
+      vad = { rest: new Float32Array(0), fed: 0, speechStart: null }
+      process.send({ type: "vad", id: m.id, segments: [], speechStart: null })
+    } else if (m.type === "vad-feed") {
+      const segments = feed(new Float32Array(m.samples))
+      process.send({ type: "vad", id: m.id, segments, speechStart: vad.speechStart })
+    } else if (m.type === "vad-flush") {
+      addon.voiceActivityDetectorFlush(detector)
+      process.send({ type: "vad", id: m.id, segments: closed(), speechStart: null })
     } else if (m.type === "transcribe") {
       // Una copia propia: lo que llega del canal puede no estar alineado para el código nativo.
       process.send({ type: "text", id: m.id, text: transcribe(new Float32Array(m.samples)) })

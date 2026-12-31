@@ -9,7 +9,7 @@ import type { FileStamp } from "./install.ts"
 export interface LoadSpec {
   dir: string
   addon: string
-  model: { encoder: string; decoder: string; joiner: string; tokens: string }
+  model: { encoder: string; decoder: string; joiner: string; tokens: string; vad: string }
   code: { path: string; bytes: number; sha256: string }[]
   data: { path: string; bytes: number; sha256: string; seen?: FileStamp }[]
 }
@@ -39,13 +39,23 @@ const IDLE_MS = 5 * 60_000
 export const defaultThreads = () => Math.max(1, Math.min(4, os.availableParallelism()))
 
 interface Running {
+  generation: number
   child: ChildProcess
   loaded: Promise<unknown>
   pending: Map<number, { resolve: (value: Reply) => void; reject: (err: Error) => void; timer: NodeJS.Timeout }>
   stderr: string
 }
 
-type Reply = { type: "loaded" | "text" | "failed"; id: number; text?: string; message?: string; code?: string; checked?: Record<string, FileStamp> }
+type Reply = { type: "loaded" | "text" | "vad" | "failed"; id: number; text?: string; message?: string; code?: string; checked?: Record<string, FileStamp> } & Partial<Speech>
+
+export interface Speech {
+  /** Frases terminadas, en muestras desde el último reinicio del detector. */
+  segments: { start: number; end: number }[]
+  /** Dónde empezó la voz que todavía no terminó (null: silencio). */
+  speechStart: number | null
+  /** Qué proceso contestó: si cambió, el detector empezó de cero. */
+  process: number
+}
 
 /** Lo que no tiene que heredar el hijo: cambiaría qué código nativo (o JS) se carga. Sin distinguir mayúsculas (Windows). */
 const DROPPED_ENV = /^(LD_.*|DYLD_.*|NODE_OPTIONS|NODE_PATH|OPENSSL_CONF)$/i
@@ -54,6 +64,7 @@ export class Engine {
   private running: Running | null = null
   private idle: NodeJS.Timeout | undefined
   private seq = 0
+  private generation = 0
   private readonly opts: EngineOptions
 
   constructor(opts: EngineOptions) {
@@ -74,12 +85,22 @@ export class Engine {
 
   /** Audio mono a 16 kHz, en [-1, 1]. */
   async transcribe(samples: Float32Array): Promise<string> {
+    return (await this.ask({ type: "transcribe", samples })).reply.text ?? ""
+  }
+
+  /** El detector de voz: reiniciarlo, pasarle audio o cerrar la frase en curso. */
+  async speech(type: "vad-reset" | "vad-feed" | "vad-flush", samples?: Float32Array): Promise<Speech> {
+    const { reply, generation } = await this.ask({ type, ...(samples ? { samples } : {}) })
+    return { segments: reply.segments ?? [], speechStart: reply.speechStart ?? null, process: generation }
+  }
+
+  private async ask(message: Record<string, unknown>) {
     const running = this.running ?? this.start()
     this.touch()
     await running.loaded
-    const reply = await this.request(running, { type: "transcribe", samples }, this.opts.requestTimeoutMs ?? 60_000)
+    const reply = await this.request(running, message, this.opts.requestTimeoutMs ?? 60_000)
     this.touch()
-    return reply.text ?? ""
+    return { reply, generation: running.generation }
   }
 
   close() {
@@ -91,7 +112,7 @@ export class Engine {
     const spec = this.opts.spec()
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !DROPPED_ENV.test(name)))
     const child = fork(this.opts.script, [], { env, execArgv: [], serialization: "advanced", stdio: ["ignore", "ignore", "pipe", "ipc"] })
-    const running: Running = { child, loaded: Promise.resolve(), pending: new Map(), stderr: "" }
+    const running: Running = { generation: ++this.generation, child, loaded: Promise.resolve(), pending: new Map(), stderr: "" }
     this.running = running
     child.stderr?.on("data", (d) => (running.stderr = (running.stderr + d).slice(-2000)))
     child.on("message", (m: Reply) => {

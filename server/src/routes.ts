@@ -13,6 +13,7 @@ import { decideSend, SEND_DENIED, withRecipient, type SendDecision, type SendGua
 import type { ServerMessage } from "./shared/types.ts"
 import { registerDictation } from "./dictation/routes.ts"
 import type { Dictation } from "./dictation/service.ts"
+import type { StartCleanup } from "./dictation/cleanup.ts"
 import { registerTerminal } from "./terminal/routes.ts"
 import type { Terminals } from "./terminal/manager.ts"
 
@@ -24,6 +25,8 @@ export interface RoutesDeps extends Deps {
   onShutdown: () => void
   terminals: Terminals
   dictation: Dictation
+  /** La limpieza de lo dictado con Claude. */
+  dictationCleanup?: StartCleanup
   /** El puerto principal (lo usa el chequeo de Host y Origin de la terminal). */
   port: number
   devOrigins: string[]
@@ -53,7 +56,7 @@ export function registerRoutes(app: FastifyInstance, deps: RoutesDeps) {
   // La terminal de cada sesión (ver terminal/routes.ts: solo desde el dashboard, con token).
   registerTerminal(app, { db, terminals: deps.terminals, port: deps.port, extraOrigins: deps.production ? [] : deps.devOrigins })
   // El dictado (ver dictation/routes.ts: bajar, ajustar y abrir uno, solo desde el dashboard).
-  registerDictation(app, { db, dictation: deps.dictation, port: deps.port, extraOrigins: deps.production ? [] : deps.devOrigins })
+  registerDictation(app, { db, dictation: deps.dictation, port: deps.port, extraOrigins: deps.production ? [] : deps.devOrigins, cleanup: deps.dictationCleanup })
 
   // Hooks de compactación de las sesiones (los llama compact-hook.mjs, desde esta máquina).
   app.post<{ Params: { token: string }; Body: Record<string, unknown> }>("/hooks/:token/compact", async (req, reply) => {
