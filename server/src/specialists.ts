@@ -1,5 +1,5 @@
 import type { SubagentSpec } from "./shared/types.ts"
-import { ADAPT_RULE, ENGRAM_RULE } from "./team.ts"
+import { ADAPT_RULE, ENGRAM_RULE, projectNotesRule } from "./team.ts"
 
 /**
  * Catálogo de especialistas por área de una app. Cada uno es un revisor de solo lectura con una rúbrica concreta
@@ -434,6 +434,10 @@ export const SPECIALISTS: Record<string, Specialist> = Object.fromEntries([
 
 export const SPECIALIST_KEYS = Object.keys(SPECIALISTS)
 
+export function isSpecialist(key: string): boolean {
+  return Object.hasOwn(SPECIALISTS, key)
+}
+
 /** Las reglas de un especialista: adaptación, Engram, su checklist, severidades, comandos y el formato de salida. */
 export function specialistRules(s: Specialist): string[] {
   return [
@@ -450,15 +454,15 @@ export function specialistRules(s: Specialist): string[] {
   ]
 }
 
-/** El subagente completo de un especialista; task vacío = revisar los cambios hechos en su área. */
-export function specialistSpec(key: string, task = "", extraRules: string[] = []): SubagentSpec | null {
-  const s = SPECIALISTS[key]
-  if (!s) return null
+/** El subagente completo de un especialista; task vacío = revisar los cambios hechos en su área. Suma los criterios del proyecto. */
+export function specialistSpec(key: string, task = "", extraRules: string[] = [], projectNotes = ""): SubagentSpec | null {
+  if (!isSpecialist(key)) return null
+  const s = SPECIALISTS[key]!
   return {
     name: s.key,
     role: s.role,
     task: task.trim() || `Revisá los cambios ya hechos en tu área (${s.label}).`,
-    rules: [...specialistRules(s), ...extraRules],
+    rules: [...specialistRules(s), ...projectNotesRule(projectNotes), ...extraRules],
     model: s.model,
     background: true,
     readOnly: true,

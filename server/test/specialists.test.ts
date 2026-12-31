@@ -81,7 +81,29 @@ describe("expansión desde la propuesta", () => {
     assert.equal(s!.rules.at(-1), "Foco en pagos")
   })
 
-  it("una clave que no existe se trata como un subagente común", () => {
+  it("de la orquestadora, una clave que no existe es un error que lista las válidas", () => {
+    for (const specialist of ["apsec", "constructor"])
+      assert.throws(() => normalizeSubagents([{ name: "seg", specialist, task: "X" }], [], true), (e: Error) => e.message.includes(`No existe el especialista "${specialist}"`) && /appsec, supply-chain/.test(e.message))
+  })
+
+  it("de la orquestadora, uno desactivado en el proyecto es un error, también si lo pide por el nombre", () => {
+    const team = { teamSpecialists: ["testing-qa"], teamInstructions: "" }
+    for (const s of [{ name: "seg", specialist: "appsec", task: "X" }, { name: "appsec", task: "X" }])
+      assert.throws(() => normalizeSubagents([s], [], true, team), /"appsec" está desactivado en este proyecto.*activos: testing-qa\./)
+    assert.equal(normalizeSubagents([{ name: "testing-qa", specialist: "testing-qa", task: "X" }], [], true, team).length, 1)
+    // Uno común, con su propio rol, no es un especialista aunque se llame igual.
+    assert.equal(normalizeSubagents([{ name: "appsec", role: "mi revisor", task: "X" }], [], true, team)[0]!.role, "mi revisor")
+  })
+
+  it("los criterios del proyecto se suman a sus reglas, una sola vez", () => {
+    const team = { teamSpecialists: [], teamInstructions: " Lo crítico son los pagos. " }
+    const [s] = normalizeSubagents([{ name: "appsec", specialist: "appsec", task: "X", rules: ["Foco en cupones"] }], [], true, team)
+    assert.deepEqual(s!.rules.slice(-2), ["Criterios de este proyecto: Lo crítico son los pagos.", "Foco en cupones"])
+    const [again] = normalizeSubagents([s], [], false, team)
+    assert.deepEqual(again!.rules, s!.rules)
+  })
+
+  it("en una edición del usuario, una clave que no existe se trata como un subagente común", () => {
     const [s] = normalizeSubagents([{ name: "otro", specialist: "nope", role: "r", task: "t" }])
     assert.equal(s!.role, "r")
     assert.deepEqual(s!.rules, [])

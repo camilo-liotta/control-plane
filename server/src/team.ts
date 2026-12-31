@@ -79,13 +79,17 @@ export const TEAM_ROLES: Record<string, SubagentSpec & { level: Exclude<TeamLeve
   },
 }
 
+/** Los criterios del proyecto como una regla más ([] si no hay). */
+export function projectNotesRule(notes = ""): string[] {
+  return notes.trim() ? [`Criterios de este proyecto: ${notes.trim()}`] : []
+}
+
 /** Los roles del equipo para un nivel (el medio incluye solo los suyos; el completo, todos). */
 export function teamRoles(level: TeamLevel, projectNotes = ""): SubagentSpec[] {
   if (level === "solo") return []
-  const notes = projectNotes.trim()
   return Object.values(TEAM_ROLES)
     .filter((r) => level === "completo" || r.level === "medio")
-    .map(({ level: _l, ...spec }) => ({ ...spec, rules: [...spec.rules, ...(notes ? [`Criterios de este proyecto: ${notes}`] : [])] }))
+    .map(({ level: _l, ...spec }) => ({ ...spec, rules: [...spec.rules, ...projectNotesRule(projectNotes)] }))
 }
 
 /** El revisor de prompts: aprueba o rechaza los prompts de los subagentes contra el plan acordado. */

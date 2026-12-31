@@ -132,8 +132,8 @@ export class Plans {
       try {
         if (require) this.o.requireChoice(s.model, s.effort, { ...require, projectId })
         choice = this.o.checkChoice(projectId, s.model, s.effort, current)
-        // Con `require` los pasos vienen de la orquestadora: un modelo de subagente que no existe es un error.
-        subagents = normalizeSubagents(s.subagents, this.o.catalogFor(projectId), !!require)
+        // Con `require` los pasos vienen de la orquestadora: un modelo o un especialista que no existe es un error.
+        subagents = normalizeSubagents(s.subagents, this.o.catalogFor(projectId), !!require, this.db.getProject(projectId)?.settings)
       } catch (err) {
         throw new Error(`Paso ${i + 1}: ${errorMessage(err)}`)
       }

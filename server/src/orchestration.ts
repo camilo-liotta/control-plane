@@ -6,13 +6,13 @@ import type { Hub } from "./hub.ts"
 import { assertNotReserved, nameTaken } from "./names.ts"
 import { Plans, type StepInput } from "./plans.ts"
 import { formatDraftLine, withSubagents } from "./prompts.ts"
-import { SPECIALISTS, specialistSpec } from "./specialists.ts"
+import { isSpecialist, SPECIALIST_KEYS, specialistSpec } from "./specialists.ts"
 import { LimitedError } from "./limit.ts"
 import type { SendOptions, SessionManager, TurnEndInfo } from "./sessions.ts"
 import { catalogOf, checkModelChoice, choiceLabel, findModel, sessionChoice } from "./shared/models.ts"
 import { describeBlock, LoginBlockedError, type LoginHook } from "./logins.ts"
 import { refLink } from "./shared/refs.ts"
-import type { BatchProjectMessage, Draft, LoginNeed, ModelOption, Project, ProjectMessage, Report, ReportStatus, ReviewState, SessionStatus, SubagentSpec } from "./shared/types.ts"
+import type { BatchProjectMessage, Draft, LoginNeed, ModelOption, Project, ProjectMessage, ProjectSettings, Report, ReportStatus, ReviewState, SessionStatus, SubagentSpec } from "./shared/types.ts"
 import { errorMessage, now, sanitizeSessionName, shortId } from "./util.ts"
 
 const STATUS_LABEL: Record<ReportStatus, string> = {
@@ -58,10 +58,17 @@ function batchMessage(m: ProjectMessage): BatchProjectMessage {
 /**
  * Normaliza los subagentes que llegan de la orquestadora o de tus ediciones. El modelo tiene que estar en el
  * catálogo de la cuenta (sin catálogo, pasa tal cual). Con `strict`, uno que no está es un error (así la
- * orquestadora se corrige); sin él, el subagente queda con el del worker.
+ * orquestadora se corrige); sin él, el subagente queda con el del worker. Lo mismo con un especialista que no
+ * existe o que el proyecto tiene desactivado. `team` son los ajustes del proyecto: especialistas activos y criterios.
  */
-export function normalizeSubagents(raw: unknown, models: ModelOption[] = [], strict = false): SubagentSpec[] {
+export function normalizeSubagents(
+  raw: unknown,
+  models: ModelOption[] = [],
+  strict = false,
+  team?: Pick<ProjectSettings, "teamSpecialists" | "teamInstructions">
+): SubagentSpec[] {
   if (!Array.isArray(raw)) return []
+  const active = team?.teamSpecialists.length ? team.teamSpecialists : SPECIALIST_KEYS
   return raw.slice(0, 12).map((item, i) => {
     const s = (item ?? {}) as Record<string, unknown>
     const name = sanitizeSessionName(String(s.name ?? "")).toLowerCase() || `subagente-${i + 1}`
@@ -79,7 +86,12 @@ export function normalizeSubagents(raw: unknown, models: ModelOption[] = [], str
     // Un especialista del catálogo: el servidor completa rol, rúbrica y modelo (no se vuelve a expandir lo que ya trae reglas).
     const given = typeof s.specialist === "string" ? s.specialist.trim() : ""
     const key = given || (!rules.length && !String(s.role ?? "").trim() ? name : "")
-    const expanded = key && SPECIALISTS[key] ? specialistSpec(key, String(s.task ?? ""), rules) : null
+    // Sin este error saldría un subagente sin rol ni reglas, y sin ser de solo lectura.
+    if (strict && (given || isSpecialist(key)) && !active.includes(key))
+      throw new Error(
+        `${isSpecialist(key) ? `El especialista "${key}" está desactivado en este proyecto` : `No existe el especialista "${key}"`} (subagente ${name}). Especialistas activos: ${active.join(", ")}. O sacá specialist y describí su role.`
+      )
+    const expanded = specialistSpec(key, String(s.task ?? ""), rules, team?.teamInstructions)
     if (expanded)
       return {
         ...expanded,
@@ -837,7 +849,7 @@ export class Orchestration {
       decidedAt: null,
       edited: false,
       revision: 1,
-      subagents: normalizeSubagents(input.subagents, this.catalogFor(orch.projectId), true),
+      subagents: normalizeSubagents(input.subagents, this.catalogFor(orch.projectId), true, this.db.getProject(orch.projectId)?.settings),
       fresh: input.fresh === true,
       ...DRAFT_DEFAULTS,
       ...choice,
@@ -876,7 +888,7 @@ export class Orchestration {
       decidedAt: null,
       edited: false,
       revision: 1,
-      subagents: normalizeSubagents(input.subagents, this.catalogFor(orch.projectId), true),
+      subagents: normalizeSubagents(input.subagents, this.catalogFor(orch.projectId), true, this.db.getProject(orch.projectId)?.settings),
       fresh: false,
       ...DRAFT_DEFAULTS,
       ...choice,
@@ -915,7 +927,7 @@ export class Orchestration {
     const patch: Partial<Draft> = { state: "staged", updatedAt: now(), revision: d.revision + 1 }
     if (input.title !== undefined) patch.title = input.title.trim()
     if (input.prompt !== undefined) patch.prompt = input.prompt.trim()
-    if (input.subagents !== undefined) patch.subagents = normalizeSubagents(input.subagents, this.catalogFor(orch.projectId), true)
+    if (input.subagents !== undefined) patch.subagents = normalizeSubagents(input.subagents, this.catalogFor(orch.projectId), true, this.db.getProject(orch.projectId)?.settings)
     if (input.fresh !== undefined && d.kind === "prompt") patch.fresh = input.fresh
     if (input.hold !== undefined) patch.hold = input.hold
     if (input.needsLogin !== undefined) patch.needsLogin = input.needsLogin
@@ -1127,7 +1139,7 @@ export class Orchestration {
     }
     const title = edits.title?.trim() || d.title
     const prompt = edits.prompt?.trim() || d.prompt
-    const subagents = edits.subagents !== undefined ? normalizeSubagents(edits.subagents, this.catalogFor(d.projectId)) : d.subagents
+    const subagents = edits.subagents !== undefined ? normalizeSubagents(edits.subagents, this.catalogFor(d.projectId), false, this.db.getProject(d.projectId)?.settings) : d.subagents
     const fresh = d.kind === "prompt" && (typeof edits.fresh === "boolean" ? edits.fresh : d.fresh)
     const { model, effort } =
       edits.model !== undefined || edits.effort !== undefined
@@ -1218,7 +1230,7 @@ export class Orchestration {
       ...(choice ?? {}),
       title: edits.title?.trim() || d.title,
       prompt: edits.prompt?.trim() || d.prompt,
-      ...(edits.subagents !== undefined ? { subagents: normalizeSubagents(edits.subagents, this.catalogFor(d.projectId)) } : {}),
+      ...(edits.subagents !== undefined ? { subagents: normalizeSubagents(edits.subagents, this.catalogFor(d.projectId), false, this.db.getProject(d.projectId)?.settings) } : {}),
       ...(typeof edits.fresh === "boolean" && d.kind === "prompt" ? { fresh: edits.fresh } : {}),
       edited: true,
       updatedAt: now(),
