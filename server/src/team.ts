@@ -16,13 +16,16 @@ export const ADAPT_RULE =
   "Adaptate al proyecto: antes de empezar leé su CLAUDE.md, el README y el manifiesto (package.json, pyproject.toml, go.mod, etc.) para saber el stack, las convenciones y cómo se corren los tests. No asumas un stack."
 export const ENGRAM_RULE =
   "Usá Engram siempre: al empezar buscá el contexto del proyecto con mem_context y mem_search (decisiones, bugs y convenciones anteriores); al terminar guardá lo que descubriste con mem_save (hallazgos, decisiones, convenciones). Guardar en Engram no cuenta como editar archivos. Si las herramientas de Engram no están disponibles, decilo en tu resultado."
+/** La de los judges: leen el contexto, pero no guardan hallazgos (el otro judge los encontraría y dejaría de revisar a ciegas). */
+export const ENGRAM_BLIND_RULE =
+  "Usá Engram siempre para leer: al empezar buscá el contexto del proyecto con mem_context y mem_search (decisiones, bugs y convenciones anteriores). Como revisás a ciegas, no guardes nada de esta revisión con mem_save: tus hallazgos van solo en tu resultado, porque el otro judge podría leerlos. Si las herramientas de Engram no están disponibles, decilo en tu resultado."
 const COMMON_RULES = [ADAPT_RULE, ENGRAM_RULE]
 
 const READ_ONLY_RULES = ["No edites ni crees archivos: solo leés.", "Basate en el diff real (git diff contra la rama base), no en lo que el worker dice que hizo.", ...COMMON_RULES]
 
 const JUDGE_RULES = [
-  ...READ_ONLY_RULES,
-  "Revisás a ciegas: no mires lo que opine el otro judge.",
+  ...READ_ONLY_RULES.map((r) => (r === ENGRAM_RULE ? ENGRAM_BLIND_RULE : r)),
+  "Revisás a ciegas: no mires lo que opine el otro judge; si encontrás en Engram algo de esta misma revisión, ignoralo.",
   "Reportá cada problema con severidad (alta, media, baja), archivo y línea, y por qué es un problema. Si no hay nada grave, decilo.",
 ]
 
@@ -102,6 +105,7 @@ export const PROMPT_REVIEWER: SubagentSpec = {
     "Rechazá si es un subagente de solo lectura y el prompt le pide editar, instalar o borrar algo.",
     "Rechazá si no se entiende solo (falta contexto, archivos, criterio de terminado o qué tiene que devolver).",
     "Rechazá si el prompt incluye acciones destructivas o que salen afuera (deploy, borrar datos, mandar mensajes a terceros) que el plan no autoriza.",
+    "Los «Comandos útiles» de un especialista no son motivo de rechazo: son análisis opcionales que no cambian el repo, aunque alguno consulte reglas o vulnerabilidades públicas.",
     "No reescribas los prompts: si rechazás, decí qué hay que cambiar. Respondé en una línea por subagente: NOMBRE: APROBADO, o NOMBRE: RECHAZADO — motivo.",
     ...COMMON_RULES,
   ],

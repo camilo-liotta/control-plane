@@ -3,6 +3,7 @@ import { describe, it } from "node:test"
 
 import { defaultSettings, type ProjectRecord, type SessionRecord } from "../src/db.ts"
 import { orchestratorProtocol, withSubagents } from "../src/prompts.ts"
+import { SPECIALISTS, specialistRules } from "../src/specialists.ts"
 import { normalizeTeamLevel, PROMPT_REVIEWER, teamRoles } from "../src/team.ts"
 
 const orq = { name: "ORQ", kind: "orchestrator", role: null } as unknown as SessionRecord
@@ -73,6 +74,21 @@ describe("el equipo se adapta al proyecto y usa Engram", () => {
       assert.ok(r.rules.some((x) => /Adaptate al proyecto/.test(x) && /CLAUDE\.md/.test(x)), `${r.name} sin adaptación`)
       assert.ok(r.rules.some((x) => /Engram siempre/.test(x) && /mem_search/.test(x) && /mem_save/.test(x)), `${r.name} sin Engram`)
     }
+  })
+
+  it("los judges no guardan hallazgos en Engram: el otro los leería y no revisaría a ciegas", () => {
+    for (const r of teamRoles("completo")) {
+      const rules = r.rules.join("\n")
+      if (r.name.startsWith("judge-")) {
+        assert.match(rules, /no guardes nada de esta revisión con mem_save/)
+        assert.doesNotMatch(rules, /guardá lo que descubriste/)
+      } else assert.match(rules, /guardá lo que descubriste con mem_save/)
+    }
+  })
+
+  it("el revisor de prompts no rechaza por los comandos útiles del catálogo de especialistas", () => {
+    assert.ok(PROMPT_REVIEWER.rules.some((r) => /Comandos útiles.*no son motivo de rechazo/.test(r)))
+    assert.ok(specialistRules(SPECIALISTS.appsec!).some((r) => r.startsWith("Comandos útiles") && /no instales nada/.test(r)))
   })
 
   it("los criterios del proyecto se suman a las reglas de cada rol", () => {

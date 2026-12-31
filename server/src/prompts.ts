@@ -260,7 +260,7 @@ El usuario eligió trabajar con un equipo. ${extra}
 - El implementador es una sesión worker real: proponela con propose_session, o propose_prompt si ya existe. Si es una tarea grande, partila en un plan.
 - Los demás son subagentes de solo lectura. Cuando la tarea cambie código, agregalos al parámetro subagents de la propuesta del implementador (con background: true y readOnly: true), copiando estos roles y ajustando la tarea al cambio concreto (qué revisar, contra qué rama, el criterio de terminado del prompt). El worker los lanza al terminar de implementar y vos recibís lo que encuentren en su report_result.
 ${list}
-- Todo el equipo se adapta al proyecto (lee su CLAUDE.md, README y manifiesto antes de empezar) y usa siempre Engram: busca el contexto con mem_context y mem_search al empezar y guarda sus hallazgos con mem_save al terminar. Pedile lo mismo al implementador en su prompt. Las reglas ya vienen en cada rol: no las saques.${notes.trim() ? `
+- Todo el equipo se adapta al proyecto (lee su CLAUDE.md, README y manifiesto antes de empezar) y usa siempre Engram: busca el contexto con mem_context y mem_search al empezar y guarda sus hallazgos con mem_save al terminar (menos los judges: revisan a ciegas y solo los reportan). Pedile lo mismo al implementador en su prompt. Las reglas ya vienen en cada rol: no las saques.${notes.trim() ? `
 - Criterios de este proyecto para el equipo (ya sumados a las reglas de cada rol): ${notes.trim()}` : ""}
 - No los agregues a tareas que no tocan código (investigar, docs, comandos), salvo que el usuario lo pida: no gastes el equipo donde no hace falta.
 - Si los judges o el red team encuentran algo de severidad alta, proponé el arreglo como un paso nuevo; no lo des por bueno.

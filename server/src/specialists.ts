@@ -50,7 +50,7 @@ export const SPECIALISTS: Record<string, Specialist> = Object.fromEntries([
       media: "CSRF en acción sensible, CORS laxo con credenciales, cookie sin flags, sin rate limit en login, validación incompleta sin sink directo",
       baja: "header de seguridad faltante, error verboso, Math.random en un valor no crítico",
     },
-    commands: ["semgrep --config p/owasp-top-ten --config p/secrets .", "gitleaks detect --log-opts=\"origin/main..HEAD\"", "rg -n \"exec\\(|eval\\(|innerHTML|dangerouslySetInnerHTML|Math\\.random\" <archivos del diff>"],
+    commands: ["semgrep --metrics=off --config p/owasp-top-ten --config p/secrets .", "gitleaks detect --log-opts=\"origin/main..HEAD\"", "rg -n \"exec\\(|eval\\(|innerHTML|dangerouslySetInnerHTML|Math\\.random\" <archivos del diff>"],
   }),
   S({
     key: "supply-chain",
@@ -104,7 +104,7 @@ export const SPECIALISTS: Record<string, Specialist> = Object.fromEntries([
       media: "retención indefinida, tracker sin opt-in, respuesta de API con campos innecesarios, sin DPA identificado",
       baja: "campo opcional sin finalidad documentada, política sin actualizar, email como id en logs de debug",
     },
-    commands: ["semgrep --config p/secrets --config p/owasp-top-ten .", "rg -n -i \"console\\.log|logger\\.\\w+\\(\" <archivos del diff>", "git diff origin/main... -- '*migration*' '*schema*' '*.sql'"],
+    commands: ["semgrep --metrics=off --config p/secrets --config p/owasp-top-ten .", "rg -n -i \"console\\.log|logger\\.\\w+\\(\" <archivos del diff>", "git diff origin/main... -- '*migration*' '*schema*' '*.sql'"],
   }),
   S({
     key: "frontend-web",
@@ -449,7 +449,7 @@ export function specialistRules(s: Specialist): string[] {
     `Severidad ALTA: ${s.severity.alta}.`,
     `Severidad MEDIA: ${s.severity.media}.`,
     `Severidad BAJA: ${s.severity.baja}.`,
-    `Comandos útiles (si están disponibles; adaptalos al stack): ${s.commands.join(" · ")}.`,
+    `Comandos útiles (opcionales, solo si ya están instalados: no instales nada; adaptalos al stack): ${s.commands.join(" · ")}.`,
     "Salida: hallazgos ordenados por severidad, cada uno con archivo y línea, por qué es un problema y cómo arreglarlo; solo reportá lo que podés demostrar en el diff. Al final, listá los ítems que no pudiste verificar.",
   ]
 }
