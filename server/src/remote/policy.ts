@@ -201,6 +201,7 @@ export const POLICY: Readonly<Record<string, Tier>> = {
   "DELETE /mcp/:token": "never",
   "GET /mcp/:token": "never",
   "POST /mcp/:token": "never",
+  "GET /ws/dictation": "never",
   "GET /ws/terminal": "never",
 }
 

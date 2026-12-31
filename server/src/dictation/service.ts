@@ -6,7 +6,7 @@ import path from "node:path"
 import type { Db } from "../db.ts"
 import type { DictationStatus } from "../shared/types.ts"
 import { errorMessage } from "../util.ts"
-import { Engine, EngineError, type EngineOptions, type LoadSpec } from "./engine.ts"
+import { Engine, EngineError, type EngineOptions, type LoadSpec, type Speech } from "./engine.ts"
 import { install, INSTALLED, partialBytes, sizeOf, type InstalledRecord, type InstallOptions } from "./install.ts"
 import { MANIFEST, MODEL_PATHS, type Engine as EnginePackage, type Manifest } from "./manifest.ts"
 
@@ -128,6 +128,11 @@ export class Dictation {
   /** Audio mono a 16 kHz, en [-1, 1]. */
   transcribe(samples: Float32Array): Promise<string> {
     return this.checked(() => this.runner.transcribe(samples))
+  }
+
+  /** El detector de voz (ver Engine.speech). */
+  speech(type: "vad-reset" | "vad-feed" | "vad-flush", samples?: Float32Array): Promise<Speech> {
+    return this.checked(() => this.runner.speech(type, samples))
   }
 
   get enginePid(): number | null {

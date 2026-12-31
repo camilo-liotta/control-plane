@@ -19,6 +19,7 @@ import { listLiveSessions, transcriptDir, type LiveSession } from "./claude/loca
 import { cleanRunRoot, runRootOf } from "./claude/run-files.ts"
 import { Db, type SessionRecord } from "./db.ts"
 import { desktopSummary } from "./desktop.ts"
+import { cleanupWith } from "./dictation/cleanup.ts"
 import { Dictation } from "./dictation/service.ts"
 import { Apps } from "./apps.ts"
 import { Editor } from "./editor.ts"
@@ -322,7 +323,8 @@ async function main() {
   // Antes de registrar las rutas: cada una lleva su nivel de acceso remoto en config.remote.
   applyPolicy(app)
 
-  await app.register(fastifyWebsocket)
+  // El tope por mensaje: holgado para un pegado en la terminal; el audio del dictado llega en pedazos chicos.
+  await app.register(fastifyWebsocket, { options: { maxPayload: 8 * 1024 * 1024 } })
   const terminals = new Terminals({ sessionAlive: (id) => !!db.getSession(id) && !db.getSession(id)!.archivedAt })
   const restart = new Restart({ home: config.home, version, sessions, hub, apps })
   // Cada ruta del server, en un solo lugar (routes.ts): así se pueden enumerar y clasificar (remote/policy.ts).
@@ -335,6 +337,7 @@ async function main() {
     shutdownToken: config.shutdownToken,
     onShutdown: () => void shutdown("desktop"),
     terminals,
+    dictationCleanup: cleanupWith({ accounts, blocking: (s) => limits.blocking(s), cwd: path.join(config.home, "dictation-claude") }),
     port: config.port,
     devOrigins: config.devOrigins,
     production: config.production,
