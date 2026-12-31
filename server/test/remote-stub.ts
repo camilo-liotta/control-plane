@@ -40,6 +40,7 @@ export function stubDeps(over: Partial<RoutesDeps> = {}): RoutesDeps {
     shutdownToken: "t".repeat(40),
     onShutdown: () => {},
     terminals: {},
+    dictation: undefined,
     port: 4700,
     devOrigins: [],
     hello: () => ({ type: "desktop", connected: false }),

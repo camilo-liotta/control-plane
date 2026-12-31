@@ -58,7 +58,7 @@ export function fakeTailscale() {
 
 export { freePort } from "./ports.ts"
 
-export const emptySnapshot = (): Snapshot => ({ projects: [], sessions: [], drafts: [], reports: [], accounts: [], compactions: [], turns: [], tasks: [], loginRequests: [], secretRequests: [], environments: [], apps: [], settings: { resumeOnRenewal: true }, meta: { version: "0", claudeVersion: null, models: {}, account: null, homeDir: "" } })
+export const emptySnapshot = (): Snapshot => ({ projects: [], sessions: [], drafts: [], reports: [], accounts: [], compactions: [], turns: [], tasks: [], loginRequests: [], secretRequests: [], environments: [], apps: [], dictation: { state: "unsupported", downloadBytes: 0, receivedBytes: 0, diskBytes: 0, error: null, clean: true }, settings: { resumeOnRenewal: true }, meta: { version: "0", claudeVersion: null, models: {}, account: null, homeDir: "" } })
 
 export interface Res {
   status: number

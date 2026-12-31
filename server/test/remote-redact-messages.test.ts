@@ -34,7 +34,7 @@ const PASSED: Record<string, Record<string, unknown>> = {
 }
 
 /** Los que no llegan nunca (de la app de escritorio o de la gestión local). */
-const DROPPED = ["desktop", "desktop_summary", "toast", "clis_changed"]
+const DROPPED = ["desktop", "desktop_summary", "toast", "clis_changed", "dictation"]
 
 describe("F3: redactMessage es una lista de permitidos", () => {
   for (const [type, msg] of Object.entries(PASSED)) {

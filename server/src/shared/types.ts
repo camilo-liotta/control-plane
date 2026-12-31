@@ -1065,6 +1065,8 @@ export interface Snapshot {
   /** Entornos con sus credenciales, sin los secretos. */
   environments: Environment[]
   apps: AppView[]
+  /** El dictado local. Para un cliente remoto va como "unsupported". */
+  dictation: DictationStatus
   settings: AppSettings
   meta: Meta
 }
@@ -1243,6 +1245,8 @@ export type ServerMessage =
   | { type: "environment_removed"; id: string; projectId: string }
   /** Cambiaron las apps de un proyecto (una definición o un estado): todas las del proyecto. */
   | { type: "apps"; projectId: string; apps: AppView[] }
+  /** Cambió el estado del dictado (bajada, instalación o el ajuste). No llega a clientes remotos. */
+  | { type: "dictation"; status: DictationStatus }
   | {
       type: "toast"
       level: ToastLevel
@@ -1255,6 +1259,44 @@ export type ServerMessage =
       /** De qué se trata, para elegir el sonido. */
       event?: NoticeEvent
     }
+
+// ------------------------------------------------------------------ Dictado
+
+export interface DictationStatus {
+  /**
+   * unsupported: no hay motor para esta máquina (o se mira desde otro dispositivo). missing: hay que bajarlo.
+   * failed: la última bajada falló (`error` dice por qué) y se puede volver a intentar.
+   */
+  state: "unsupported" | "missing" | "downloading" | "ready" | "failed"
+  /** Cuánto hay que bajar en total. */
+  downloadBytes: number
+  /** Cuánto se lleva bajado (mientras baja, o lo que quedó de una bajada cortada). */
+  receivedBytes: number
+  /** Cuánto ocupa instalado (0 si no está). */
+  diskBytes: number
+  error: string | null
+  /** El ajuste "Limpiar lo dictado con Claude", prendido por defecto. */
+  clean: boolean
+}
+
+/** Por qué el texto final es el crudo, sin limpiar. */
+export type DictationRawReason = "off" | "login" | "limit" | "offline" | "timeout" | "suspicious" | "error"
+
+/** Lo que manda la web por /ws/dictation. Después de "start" van mensajes binarios: PCM Int16 LE mono. */
+export type DictationClientMessage =
+  | { type: "start"; sampleRate: 16000 }
+  | { type: "stop" }
+  | { type: "cancel" }
+
+export type DictationServerMessage =
+  /** Ya se puede hablar. */
+  | { type: "ready" }
+  /** El texto en vivo, crudo: `committed` no cambia más; `pending` puede cambiar. */
+  | { type: "live"; committed: string; pending: string }
+  /** Apenas frena. */
+  | { type: "raw"; text: string }
+  | { type: "final"; text: string; cleaned: boolean; reason: DictationRawReason | null }
+  | { type: "error"; code: "busy" | "not_ready" | "engine" | "too_long"; message: string }
 
 // ------------------------------------------------------------------ CLIs
 

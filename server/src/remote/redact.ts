@@ -1,4 +1,5 @@
 import type { Account, AppView, Credential, Environment, Meta, Project, ServerMessage, Session, Snapshot } from "../shared/types.ts"
+import { unsupportedStatus } from "../dictation/service.ts"
 
 /**
  * Lo que se le saca a lo que sale por el listener remoto: comandos de las apps, carpetas de configuración de las cuentas,
@@ -70,6 +71,8 @@ export function redactSnapshot(s: Snapshot): Snapshot {
     accounts: s.accounts.map(redactAccount),
     environments: s.environments.map(redactEnvironment),
     apps: s.apps.map(redactApp),
+    // Desde otro dispositivo no se dicta.
+    dictation: unsupportedStatus(s.dictation?.clean),
     // Los pedidos de secretos (con los comandos y rutas de esta máquina) no se ven desde afuera.
     secretRequests: [],
     meta: redactMeta(s.meta),

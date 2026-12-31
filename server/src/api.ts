@@ -13,6 +13,7 @@ import { sessionChanges } from "./changes.ts"
 import type { Compaction, CompactionSelection } from "./compaction.ts"
 import { listLiveSessions, listTranscripts } from "./claude/local.ts"
 import { defaultSettings, type Db } from "./db.ts"
+import { unsupportedStatus, type Dictation } from "./dictation/service.ts"
 import { projectFolder, type Editor } from "./editor.ts"
 import { createEnvFile, EnvFileError, listEnvFiles, readEnvFile, writeEnvFile } from "./env-files.ts"
 import { PathResolver } from "./file-refs.ts"
@@ -58,6 +59,8 @@ export interface Deps {
   environments: Environments
   editor: Editor
   apps: Apps
+  /** El dictado local (los tests que no lo necesitan no lo pasan). */
+  dictation?: Dictation
   /** Si el pedido entró por el listener remoto: ahí el snapshot sale redactado (ver remote/redact.ts). */
   isRemote?: (req: FastifyRequest) => boolean
 }
@@ -70,7 +73,7 @@ const DAY = 24 * 60 * 60 * 1000
 
 const DEFAULT_APP_SETTINGS: AppSettings = { resumeOnRenewal: true }
 
-export function snapshot({ db, sessions, orchestration, accounts, compaction, tasks, logins, secretRequests, environments, apps }: Deps): Snapshot {
+export function snapshot({ db, sessions, orchestration, accounts, compaction, tasks, logins, secretRequests, environments, apps, dictation }: Deps): Snapshot {
   return {
     projects: db.listProjects().map((p) => orchestration.projectView(p)),
     sessions: sessions.list(),
@@ -84,6 +87,7 @@ export function snapshot({ db, sessions, orchestration, accounts, compaction, ta
     environments: environments.list(),
     apps: apps.all(),
     turns: sessions.turns(),
+    dictation: dictation?.status() ?? unsupportedStatus(),
     settings: sessions.limits?.settings() ?? DEFAULT_APP_SETTINGS,
     meta: sessions.meta,
   }

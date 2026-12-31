@@ -118,6 +118,13 @@ export const POLICY: Readonly<Record<string, Tier>> = {
   "PATCH /api/credentials/:id": "never",
   "GET /api/credentials/:id/secret": "never",
   "POST /api/desktop/shutdown": "never",
+  // El dictado usa el micrófono y el motor de esta máquina: por ahora, solo desde acá.
+  "GET /api/dictation": "never",
+  "DELETE /api/dictation/install": "never",
+  "POST /api/dictation/install": "never",
+  "POST /api/dictation/install/cancel": "never",
+  "PUT /api/dictation/settings": "never",
+  "POST /api/sessions/:id/dictation": "never",
   "GET /api/editor": "never",
   "PUT /api/editor": "never",
   "DELETE /api/environments/:id": "never",
