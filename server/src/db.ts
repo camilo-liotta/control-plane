@@ -44,6 +44,10 @@ import type {
 } from "./shared/types.ts"
 
 export const defaultSettings: ProjectSettings = {
+  teamLevel: "solo",
+  promptReview: false,
+  teamInstructions: "",
+  teamSpecialists: [],
   batchWindowSec: 15,
   orchestratorCanEdit: false,
   workerInstructions: "",

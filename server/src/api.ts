@@ -36,6 +36,8 @@ import type { SkillMarket } from "./skill-market.ts"
 import { redactSnapshot } from "./remote/redact.ts"
 import { checkModelChoice } from "./shared/models.ts"
 import type { AppInput, AppSettings, ClaudeSettingValue, EditorSettings, ProjectSettings, SkillState, Snapshot } from "./shared/types.ts"
+import { SPECIALIST_KEYS } from "./specialists.ts"
+import { normalizeTeamLevel } from "./team.ts"
 import { errorMessage, now, sanitizeSessionName, shortId, slug } from "./util.ts"
 
 export interface Deps {
@@ -391,6 +393,10 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
         const account = req.body.accountId ? requireAccount(req.body.accountId) : accounts.defaultAccount()
         const settings = { ...defaultSettings, ...(req.body.settings ?? {}) }
         delete (settings as Record<string, unknown>).autoDispatch
+        settings.teamLevel = normalizeTeamLevel(settings.teamLevel)
+        settings.promptReview = settings.promptReview === true
+        settings.teamInstructions = typeof settings.teamInstructions === "string" ? settings.teamInstructions.slice(0, 4000) : ""
+        settings.teamSpecialists = Array.isArray(settings.teamSpecialists) ? settings.teamSpecialists.filter((k) => typeof k === "string" && SPECIALIST_KEYS.includes(k)) : []
         const project = {
           id: shortId("p_"),
           name,
@@ -432,6 +438,10 @@ export function registerApi(app: FastifyInstance, deps: Deps) {
           delete (settings as Record<string, unknown>).autoDispatch
           settings.batchWindowSec = Math.min(600, Math.max(0, Number(settings.batchWindowSec) || 0))
           if (!["auto", "notify", "ask"].includes(settings.compactMode)) settings.compactMode = defaultSettings.compactMode
+          settings.teamLevel = normalizeTeamLevel(settings.teamLevel)
+          settings.promptReview = settings.promptReview === true
+          settings.teamInstructions = typeof settings.teamInstructions === "string" ? settings.teamInstructions.slice(0, 4000) : ""
+          settings.teamSpecialists = Array.isArray(settings.teamSpecialists) ? settings.teamSpecialists.filter((k) => typeof k === "string" && SPECIALIST_KEYS.includes(k)) : []
           settings.compactWaitMin = Math.min(45, Math.max(1, Math.round(Number(settings.compactWaitMin) || defaultSettings.compactWaitMin)))
           // El de los workers se valida contra el catálogo; null = igual que el del proyecto.
           const worker = checkModelChoice(

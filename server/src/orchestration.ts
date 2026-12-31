@@ -6,6 +6,7 @@ import type { Hub } from "./hub.ts"
 import { assertNotReserved, nameTaken } from "./names.ts"
 import { Plans, type StepInput } from "./plans.ts"
 import { formatDraftLine, withSubagents } from "./prompts.ts"
+import { SPECIALISTS, specialistSpec } from "./specialists.ts"
 import { LimitedError } from "./limit.ts"
 import type { SendOptions, SessionManager, TurnEndInfo } from "./sessions.ts"
 import { catalogOf, checkModelChoice, choiceLabel, findModel, sessionChoice } from "./shared/models.ts"
@@ -75,6 +76,19 @@ export function normalizeSubagents(raw: unknown, models: ModelOption[] = [], str
       const values = models.filter((m) => m.value !== "default").map((m) => m.value)
       throw new Error(`No existe el modelo "${wanted}" para el subagente ${name}. Modelos: ${values.join(", ")}. O sacá model para que use el del worker.`)
     }
+    // Un especialista del catálogo: el servidor completa rol, rúbrica y modelo (no se vuelve a expandir lo que ya trae reglas).
+    const given = typeof s.specialist === "string" ? s.specialist.trim() : ""
+    const key = given || (!rules.length && !String(s.role ?? "").trim() ? name : "")
+    const expanded = key && SPECIALISTS[key] ? specialistSpec(key, String(s.task ?? ""), rules) : null
+    if (expanded)
+      return {
+        ...expanded,
+        name: String(s.name ?? "").trim() ? name : expanded.name,
+        // El suyo, si la cuenta lo tiene; si no, el del worker.
+        model: model ?? (!models.length || findModel(models, expanded.model) ? expanded.model : null),
+        background: s.background === undefined ? true : Boolean(s.background),
+        readOnly: s.readOnly === undefined ? true : Boolean(s.readOnly),
+      }
     return {
       name,
       role: String(s.role ?? "").trim(),
@@ -1128,7 +1142,7 @@ export class Orchestration {
       model !== d.model ||
       effort !== d.effort
     // Sale solo en AFK: el worker no tiene a quién preguntarle.
-    const message = (auto ? `${AFK_HEADER}\n\n` : "") + withSubagents(prompt, subagents)
+    const message = (auto ? `${AFK_HEADER}\n\n` : "") + withSubagents(prompt, subagents, { promptReview: this.db.getProject(d.projectId)?.settings.promptReview })
     const withChoice = choiceLabel(this.catalogFor(d.projectId), model, effort)
     // La marcamos antes de mandar para que un doble click no la envíe dos veces.
     this.db.updateDraft(d.id, { state: "sent", sentBy, decidedAt: now(), updatedAt: now(), title, prompt, edited, subagents, fresh, model, effort })

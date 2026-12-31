@@ -3,6 +3,8 @@ import { useEffect, useState } from "react"
 import { toast } from "sonner"
 import { useLocation } from "wouter"
 
+import type { TeamLevel } from "@shared/types"
+
 import { Button } from "@/components/ui/button"
 import {
   Dialog,
@@ -15,6 +17,7 @@ import {
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field"
 import { Input } from "@/components/ui/input"
 import { Spinner } from "@/components/ui/spinner"
+import { TeamLevelSelect, TEAM_LEVELS } from "@/components/team-level-select"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { authLine } from "@/components/accounts"
 import { api, type DirSuggestion } from "@/lib/api"
@@ -60,6 +63,7 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
   const current = useCurrentAccount()
   const selectAccount = useUi((s) => s.selectAccount)
   const [accountId, setAccountId] = useState<string | null>(null)
+  const [teamLevel, setTeamLevel] = useState<TeamLevel>("solo")
   const account = accounts.find((a) => a.id === (accountId ?? current?.id)) ?? current
 
   useEffect(() => {
@@ -87,7 +91,7 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
     if (!canCreate) return
     setCreating(true)
     try {
-      const project = await api.createProject({ repoPath: path, name: name.trim() || undefined, accountId: account?.id })
+      const project = await api.createProject({ repoPath: path, name: name.trim() || undefined, accountId: account?.id, settings: { teamLevel } })
       rememberParent(project.repoPath)
       if (account && account.id !== current?.id) selectAccount(account.id)
       toast.success(`Proyecto ${project.name} creado`, { description: "La orquestadora ya está arrancando." })
@@ -203,6 +207,11 @@ export function NewProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
               <FieldDescription>Las sesiones del proyecto van a correr con esta cuenta.</FieldDescription>
             </Field>
           )}
+          <Field>
+            <FieldLabel htmlFor="project-team">Equipo de la orquestadora</FieldLabel>
+            <TeamLevelSelect id="project-team" value={teamLevel} onChange={setTeamLevel} />
+            <FieldDescription>{TEAM_LEVELS[teamLevel].description} Lo podés cambiar después en los ajustes.</FieldDescription>
+          </Field>
           <Field>
             <FieldLabel htmlFor="project-name">Nombre</FieldLabel>
             <Input

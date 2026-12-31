@@ -441,7 +441,7 @@ export class Plans {
       // En AFK el worker no tiene a quién preguntarle (también en los pasos de un plan que sigue solo).
       const afkLine = this.db.getProject(d.projectId)?.afk ? `${AFK_HEADER}\n\n` : ""
       try {
-        await this.sessions.send(target.id, afkLine + withSubagents(display, step.subagents), {
+        await this.sessions.send(target.id, afkLine + withSubagents(display, step.subagents, { promptReview: this.db.getProject(d.projectId)?.settings.promptReview }), {
           origin: "draft",
           draftId: d.id,
           draftTitle: d.title,

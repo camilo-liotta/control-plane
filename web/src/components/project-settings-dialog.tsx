@@ -22,6 +22,8 @@ import { Input } from "@/components/ui/input"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Spinner } from "@/components/ui/spinner"
 import { Switch } from "@/components/ui/switch"
+import { TeamLevelSelect, TEAM_LEVELS } from "@/components/team-level-select"
+import { SPECIALIST_LABELS } from "@shared/specialist-labels"
 import { Textarea } from "@/components/ui/textarea"
 import { afkOf, afkSummary } from "@/lib/afk"
 import { api } from "@/lib/api"
@@ -148,6 +150,64 @@ export function ProjectSettingsDialog({
               checked={settings.orchestratorCanEdit}
               onCheckedChange={(v) => set("orchestratorCanEdit", v)}
             />
+          </Field>
+
+          <FieldSeparator>Equipo</FieldSeparator>
+          <Field>
+            <FieldLabel htmlFor="p-team">Equipo de la orquestadora</FieldLabel>
+            <TeamLevelSelect id="p-team" value={settings.teamLevel} onChange={(v) => set("teamLevel", v)} />
+            <FieldDescription>{TEAM_LEVELS[settings.teamLevel].description} Aplica al reiniciar la orquestadora.</FieldDescription>
+          </Field>
+          {settings.teamLevel !== "solo" && (
+            <Field>
+              <FieldLabel>Especialistas por área</FieldLabel>
+              <div className="flex flex-wrap gap-1.5">
+                {Object.entries(SPECIALIST_LABELS).map(([key, label]) => {
+                  const on = settings.teamSpecialists.length === 0 || settings.teamSpecialists.includes(key)
+                  const toggle = () => {
+                    const current = settings.teamSpecialists.length === 0 ? Object.keys(SPECIALIST_LABELS) : settings.teamSpecialists
+                    const next = on ? current.filter((k) => k !== key) : [...current, key]
+                    // Vacío significa "todos": sacar el último los volvería a prender a todos.
+                    if (!next.length) return void toast.info("Tiene que quedar al menos un especialista activo")
+                    set("teamSpecialists", next.length === Object.keys(SPECIALIST_LABELS).length ? [] : next)
+                  }
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      aria-pressed={on}
+                      onClick={toggle}
+                      className={`rounded-full border px-2.5 py-1 text-xs transition-colors ${on ? "border-primary/40 bg-primary/10 text-foreground" : "border-border text-muted-foreground"}`}
+                    >
+                      {label}
+                    </button>
+                  )
+                })}
+              </div>
+              <FieldDescription>
+                Revisores expertos con rúbrica propia. La orquestadora elige los que corresponden según lo que toca cada cambio. Aplica al reiniciarla.
+              </FieldDescription>
+            </Field>
+          )}
+          <Field>
+            <FieldLabel htmlFor="p-team-notes">Criterios del proyecto para el equipo</FieldLabel>
+            <Textarea
+              id="p-team-notes"
+              value={settings.teamInstructions}
+              onChange={(e) => set("teamInstructions", e.target.value)}
+              placeholder="Qué es crítico acá, el foco del red team, convenciones que los judges tienen que exigir…"
+              className="min-h-20"
+            />
+            <FieldDescription>Se suma a las reglas de cada rol. El equipo ya se adapta solo leyendo el repo y usa siempre Engram.</FieldDescription>
+          </Field>
+          <Field orientation="horizontal">
+            <FieldContent>
+              <FieldLabel htmlFor="p-review">Revisar los prompts de los subagentes</FieldLabel>
+              <FieldDescription>
+                Antes de lanzar los subagentes, un revisor aprueba o rechaza cada prompt contra el plan acordado.
+              </FieldDescription>
+            </FieldContent>
+            <Switch id="p-review" checked={settings.promptReview} onCheckedChange={(v) => set("promptReview", v)} />
           </Field>
 
           <FieldSeparator>Compactación</FieldSeparator>
