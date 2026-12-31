@@ -1,6 +1,7 @@
 // Dictar de punta a punta, con un motor y un `claude` de mentira: el WebSocket, el corte en frases, la
 // limpieza y que nada de lo dictado quede guardado. Las frases son inventadas.
 import assert from "node:assert/strict"
+import { EventEmitter } from "node:events"
 import fs from "node:fs"
 import os from "node:os"
 import path from "node:path"
@@ -17,6 +18,7 @@ import { RATE, Recording, type Transcriber } from "../src/dictation/live.ts"
 import { cleanupMessage, suspicious } from "../src/dictation/prompt.ts"
 import { registerDictation, type DictationRoutesOptions } from "../src/dictation/routes.ts"
 import type { Dictation } from "../src/dictation/service.ts"
+import { DictationSessions } from "../src/dictation/socket.ts"
 import { localOnly } from "../src/http.ts"
 import type { DictationRawReason, DictationServerMessage, DictationStatus } from "../src/shared/types.ts"
 import { freePort } from "./ports.ts"
@@ -69,6 +71,12 @@ class FakeEngine implements Transcriber {
   calls: number[] = []
   failTranscribe = false
   failSpeech = false
+  /** Fallan los pedidos a partir de este (contando desde 1). */
+  failFrom = Infinity
+  /** Cuántas veces más va a fallar el detector. */
+  speechFailures = 0
+  /** El motor no entiende nada. */
+  deaf = false
   private fed = 0
   private start: number | null = null
   private last = 0
@@ -76,7 +84,8 @@ class FakeEngine implements Transcriber {
   async transcribe(samples: Float32Array) {
     this.calls.push(samples.length)
     await new Promise((r) => setImmediate(r))
-    if (this.failTranscribe) throw new Error("el motor se cayó")
+    if (this.failTranscribe || this.calls.length >= this.failFrom) throw new Error("el motor se cayó")
+    if (this.deaf) return ""
     const words: string[] = []
     let previous = 0
     for (const sample of samples) {
@@ -89,7 +98,7 @@ class FakeEngine implements Transcriber {
 
   async speech(type: "vad-reset" | "vad-feed" | "vad-flush", samples?: Float32Array): Promise<Speech> {
     await new Promise((r) => setImmediate(r))
-    if (this.failSpeech) throw new Error("no arranca")
+    if (this.failSpeech || this.speechFailures-- > 0) throw new Error("no arranca")
     const segments: Speech["segments"] = []
     const close = () => {
       if (this.start !== null) segments.push({ start: this.start, end: this.last + 1 })
@@ -208,6 +217,45 @@ describe("dictar: el audio se corta en frases sin perder nada", () => {
     assert.deepEqual(await recording.finish(), { raw: said([1, 2]), failed: true })
   })
 
+  it("si falla un tramo, no se pierden los que ya salieron", async () => {
+    const engine = new FakeEngine()
+    const { recording } = await record(engine)
+    recording.append(pcm(numbers(1, 45), 1.5))
+    engine.speechFailures = Infinity // sin cortes en vivo: todo sale al frenar, en tres tramos
+    engine.failFrom = engine.calls.length + 3
+    const result = await recording.finish()
+    assert.equal(result.failed, true)
+    assert.match(result.raw, /^zafiro1 zafiro2 /)
+    assert.ok(result.raw.split(" ").length >= 24, result.raw)
+  })
+
+  it("una cola de pocas muestras no llega sola al motor", async () => {
+    const engine = new FakeEngine()
+    const { recording } = await record(engine)
+    recording.append(Buffer.from(new Int16Array(25 * RATE + 1).fill(7).buffer))
+    engine.speechFailures = Infinity
+    engine.calls.length = 0
+    assert.equal((await recording.finish()).failed, false)
+    assert.ok(Math.min(...engine.calls) >= RATE / 2, engine.calls.join())
+    assert.ok(Math.max(...engine.calls) <= 25 * RATE)
+  })
+
+  it("si al final el motor no devuelve nada, vale lo que se vio en vivo", async () => {
+    const engine = new FakeEngine()
+    const { recording } = await record(engine)
+    await speak(recording, pcm([1, 2]))
+    engine.deaf = true
+    assert.deepEqual(await recording.finish(), { raw: said([1, 2]), failed: false })
+  })
+
+  it("si el motor no arranca a la primera, se intenta otra vez", async () => {
+    const engine = new FakeEngine()
+    engine.speechFailures = 1
+    const { recording } = await record(engine)
+    recording.append(pcm([1]))
+    assert.deepEqual(await recording.finish(), { raw: said([1]), failed: false })
+  })
+
   it("cancelar descarta el audio y no le pide nada más al motor", async () => {
     const engine = new FakeEngine()
     const { recording, live } = await record(engine)
@@ -249,6 +297,19 @@ describe("dictar: la red de seguridad de la limpieza", () => {
     bad("revisá los tests ".repeat(20), "Revisá los tests.")
     fine("eh em", "<vacio/>")
     fine("", "")
+  })
+
+  it("una respuesta corta o un error no pasan como si fueran lo dictado", () => {
+    bad("qué hora es", "No tengo acceso a la hora actual.")
+    bad("borrá la base", "Dale, la borro.")
+    bad("pusheá el branch", "API Error: 529 Overloaded")
+    bad("revisá el PR de la descarga y fijate si quedó algo sin probar antes de mergearlo", "Listo.")
+    bad("mergealo ya", "<vacio/>")
+    bad("mergealo ya", "Claro, ya lo hago.")
+    fine("mm", "<vacio/>")
+    fine("Tästä elämme.", "<vacio/>")
+    fine("el puerto es el cuatro mil setecientos no perdón el cuatro mil setecientos diez", "El puerto es el 4710.")
+    fine("déjalo en drafts y no lo merges", "Dejalo en draft y no lo mergees.")
   })
 
   it("lo dictado no puede cerrar su etiqueta ni abrir otra", () => {
@@ -641,6 +702,45 @@ describe("dictar: el WebSocket", () => {
     assert.equal(await quiet.closed, 1000)
     assert.deepEqual(quiet.got, [])
     await s.app.close()
+  })
+
+  it("los mensajes vacíos no mantienen tomado el lugar", async () => {
+    const s = await server({ cleanup: fakeCleanup().start, limits: { idleMs: 150 } })
+    const c = await s.dial()
+    await c.say(pcm([1]))
+    const timer = setInterval(() => c.code === null && c.ws.send(Buffer.alloc(0)), 30)
+    try {
+      await until(() => c.code !== null, "cerrado igual")
+    } finally {
+      clearInterval(timer)
+    }
+    assert.equal(raw(c.got), said([1]))
+    await s.app.close()
+  })
+
+  it("audio de a gotas: tampoco pasa del tope de tiempo", async () => {
+    const s = await server({ cleanup: fakeCleanup().start, limits: { idleMs: 300, maxSeconds: 1 } })
+    const c = await s.dial()
+    c.send({ type: "start", sampleRate: RATE })
+    const timer = setInterval(() => c.code === null && c.ws.send(Buffer.alloc(2)), 50)
+    try {
+      await until(() => c.code !== null, "cerrado igual")
+    } finally {
+      clearInterval(timer)
+    }
+    assert.ok(c.has("final"))
+    await s.app.close()
+  })
+
+  it("con el server apagándose no se abre otro claude", async () => {
+    const cleanup = fakeCleanup()
+    const sessions = new DictationSessions({ db: makeDb().db, dictation: { status: () => ({ state: "ready" }), clean: true } as unknown as Dictation, cleanup: cleanup.start })
+    const socket = Object.assign(new EventEmitter(), { OPEN: 1, readyState: 1, send: () => {}, closed: false, close() { this.closed = true } })
+    sessions.attach(socket as never, { id: "s1" } as SessionRecord)
+    sessions.closeAll()
+    socket.emit("message", Buffer.from(JSON.stringify({ type: "start", sampleRate: RATE })), false)
+    assert.equal(socket.closed, true)
+    assert.equal(cleanup.opened.length, 0)
   })
 
   it("sin el motor listo, not_ready; con otra frecuencia, se cierra", async () => {

@@ -361,6 +361,8 @@ describe("dictado: el proceso hijo", () => {
     const other = dictation.enginePid!
     await dictation.close()
     await until(() => !alive(other), "muerto al cerrar")
+    await assert.rejects(dictation.transcribe(new Float32Array(5)), /se cerró/)
+    assert.equal(dictation.enginePid, null, "cerrado no vuelve a levantarse")
   })
 
   for (const [what, change] of [

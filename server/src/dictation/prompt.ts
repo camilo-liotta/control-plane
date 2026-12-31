@@ -60,15 +60,29 @@ function words(text: string): string[] {
 
 const negations = (list: string[]) => list.filter((w) => NEGATIONS.has(w)).length
 
+/** Letras de otro idioma: así suele salir el ruido que el motor toma por palabras. */
+const FOREIGN = /(?![áéíóúüñ¿¡])[^\x00-\x7f\p{P}\p{Z}]/iu
+
+/** Qué parte de la respuesta (en grupos de tres letras) está en lo dictado. Una limpieza da 0,4 o más. */
+function shared(raw: string[], cleaned: string[]): number {
+  const grams = (text: string) => Array.from({ length: Math.max(0, text.length - 2) }, (_, i) => text.slice(i, i + 3))
+  const have = new Set(grams(raw.join("")))
+  const want = grams(cleaned.join(""))
+  return want.length ? want.filter((g) => have.has(g)).length / want.length : 1
+}
+
 /** Si la respuesta no parece una limpieza de `raw`, se usa el crudo. */
 export function suspicious(raw: string, cleaned: string): boolean {
   const before = words(raw)
   if (!cleaned) return before.length > 0
-  if (cleaned === "<vacio/>") return before.length > 2
+  // "No había nada" solo se cree con una palabra suelta o con ruido en otro idioma: ante la duda queda lo dicho.
+  if (cleaned === "<vacio/>") return !(before.length <= 1 || (before.length <= 4 && FOREIGN.test(raw)))
   if (/<\/?(dictado|contexto|vacio)/i.test(cleaned)) return true
   if (cleaned.length > raw.length * 1.3 + 30) return true // contestó o agregó
-  if (raw.length > 200 && cleaned.length < raw.length * 0.4) return true // resumió
-  // Se comió una negación sin que la persona se haya corregido: cambia el sentido.
-  if (negations(words(cleaned)) < negations(before) && !CORRECTION.test(before.join(" "))) return true
-  return false
+  const after = words(cleaned)
+  if (shared(before, after) < 0.35) return true // es otra cosa: una respuesta, un error
+  if (CORRECTION.test(before.join(" "))) return false
+  // Sin que la persona se haya corregido no puede faltar buena parte, ni una negación (cambia el sentido).
+  if (before.length >= 4 && after.join("").length < before.join("").length * 0.4) return true
+  return negations(after) < negations(before)
 }

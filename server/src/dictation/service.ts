@@ -52,6 +52,8 @@ export class Dictation {
   /** La descarga en curso, si hay una. */
   private job: { abort: AbortController; done: Promise<void>; received: number } | null = null
   private failure: string | null = null
+  /** Con el server apagándose no se vuelve a levantar el motor. */
+  private closed = false
   private readonly opts: DictationOptions
   private readonly tokens = new Map<string, { sessionId: string; expires: number }>()
 
@@ -141,6 +143,7 @@ export class Dictation {
 
   /** Si lo instalado no verifica, deja de estar listo (y se ofrece bajarlo de nuevo). */
   private async checked<T>(run: () => Promise<T>): Promise<T> {
+    if (this.closed) throw new EngineError("el motor de voz se cerró")
     try {
       return await run()
     } catch (err) {
@@ -217,6 +220,7 @@ export class Dictation {
 
   /** Al apagar el server. */
   async close() {
+    this.closed = true
     this.job?.abort.abort()
     await this.job?.done
     this.runner.close()

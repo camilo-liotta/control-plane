@@ -28,6 +28,7 @@ const MAX_CONTROL_BYTES = 1000
 
 export class DictationSessions {
   private active: (() => void) | null = null
+  private closed = false
   private readonly opts: SessionsOptions
 
   constructor(opts: SessionsOptions) {
@@ -36,6 +37,7 @@ export class DictationSessions {
 
   /** Al apagar el server: descarta el dictado en curso (y mata su claude). */
   closeAll() {
+    this.closed = true
     this.active?.()
   }
 
@@ -46,6 +48,7 @@ export class DictationSessions {
     let cleanup: Cleanup | null = null
     let context: Promise<string> = Promise.resolve("")
     let idle: NodeJS.Timeout | undefined
+    let deadline: NodeJS.Timeout | undefined
 
     const send = (msg: DictationServerMessage) => {
       if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(msg))
@@ -54,6 +57,7 @@ export class DictationSessions {
       if (state === "done") return
       state = "done"
       clearTimeout(idle)
+      clearTimeout(deadline)
       recording?.abort()
       cleanup?.kill()
       if (this.active === discard) this.active = null
@@ -79,6 +83,7 @@ export class DictationSessions {
     }
 
     const start = () => {
+      if (this.closed) return end()
       if (dictation.status().state !== "ready") return fail("not_ready", "Falta bajar el motor de voz")
       if (this.active) return fail("busy", "Ya hay un dictado en curso")
       this.active = discard
@@ -96,6 +101,9 @@ export class DictationSessions {
         if (state === "recording") fail("engine", "No se pudo arrancar el motor de voz")
       })
       arm(() => void finish())
+      // Aunque siga llegando audio de a gotas, el lugar no queda tomado más que esto.
+      deadline = setTimeout(() => void finish(), (this.opts.maxSeconds ?? MAX_SECONDS) * 1000 + (this.opts.idleMs ?? IDLE_MS))
+      deadline.unref()
     }
 
     const clean = async (raw: string): Promise<{ text: string; cleaned: boolean; reason: DictationRawReason | null }> => {
@@ -114,6 +122,7 @@ export class DictationSessions {
       if (state !== "recording" || !recording) return
       state = "finishing"
       clearTimeout(idle)
+      clearTimeout(deadline)
       try {
         const { raw, failed } = await recording.finish()
         if ((state as string) === "done") return
@@ -133,7 +142,7 @@ export class DictationSessions {
     socket.on("close", () => end())
     socket.on("message", (data: Buffer, isBinary: boolean) => {
       if (isBinary) {
-        if (state !== "recording" || !recording) return
+        if (state !== "recording" || !recording || data.length < 2) return
         arm(() => void finish())
         if (recording.append(data)) return
         send({ type: "error", code: "too_long", message: `Se llegó al tope de ${Math.round((this.opts.maxSeconds ?? MAX_SECONDS) / 60)} minutos: queda lo dictado hasta acá` })

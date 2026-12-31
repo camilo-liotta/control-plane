@@ -14,6 +14,8 @@ const MIN_FEED = 0.1 * RATE
 const MAX_FEED = 5 * RATE
 /** Menos que esto no es un dictado. */
 const MIN_AUDIO = 0.2 * RATE
+/** Lo más corto que se le pasa al motor (se completa con silencio): con muy pocas muestras se cae. */
+const MIN_PIECE = 0.5 * RATE
 /** Tras tantas fallas seguidas se deja de mostrar texto en vivo (el audio se sigue guardando). */
 const MAX_FAILURES = 3
 
@@ -35,7 +37,8 @@ export class Recording {
   private process = 0
   /** En qué muestra empezó el detector de voz (cambia si el motor se tuvo que levantar de nuevo). */
   private base = 0
-  private readonly committed: string[] = []
+  /** Las frases cerradas, con su lugar en el audio. */
+  private readonly committed: { at: number; text: string }[] = []
   private pending = ""
   private pendingAt = 0
   private lastEnd = 0
@@ -55,7 +58,7 @@ export class Recording {
 
   /** Carga el motor y deja el detector en cero. Si esto falla no hay dictado. */
   async start() {
-    this.pumping = this.opts.engine.speech("vad-reset").then((r) => {
+    this.pumping = this.retry(() => this.opts.engine.speech("vad-reset")).then((r) => {
       this.process = r.process
     })
     await this.pumping
@@ -90,7 +93,26 @@ export class Recording {
 
   /** Lo que se vio en vivo. */
   private live() {
-    return [...this.committed, this.pending].filter(Boolean).join(" ")
+    return [this.confirmed(), this.pending].filter(Boolean).join(" ")
+  }
+
+  /** Lo que quedó firme en vivo, entre dos puntos del audio. */
+  private confirmed(from = 0, to = Infinity) {
+    return this.committed
+      .filter((c) => c.at >= from && c.at < to)
+      .map((c) => c.text)
+      .join(" ")
+  }
+
+  private hear(from: number, to: number): Promise<string> {
+    let samples = this.slice(from, to)
+    if (!samples.length) return Promise.resolve("")
+    if (samples.length < MIN_PIECE) {
+      const padded = new Float32Array(MIN_PIECE)
+      padded.set(samples)
+      samples = padded
+    }
+    return this.opts.engine.transcribe(samples)
   }
 
   private slice(from: number, to: number): Float32Array {
@@ -130,7 +152,7 @@ export class Recording {
     const caughtUp = this.length - this.fed < MIN_FEED
     if (this.stopped || heard.speechStart === null || !caughtUp || this.fed - this.pendingAt < PENDING_EVERY) return
     this.pendingAt = this.fed
-    const text = await this.opts.engine.transcribe(this.slice(Math.max(this.lastEnd, this.base + heard.speechStart - PENDING_EVERY), this.fed))
+    const text = await this.hear(Math.max(this.lastEnd, this.base + heard.speechStart - PENDING_EVERY, this.fed - MAX_CHUNK), this.fed)
     if (this.aborted) return
     this.pending = text
     this.emit()
@@ -148,9 +170,9 @@ export class Recording {
 
   /** Terminó una frase: su texto queda firme. */
   private async commit(start: number, end: number) {
-    const text = await this.opts.engine.transcribe(this.slice(start - PAD, end + PAD))
+    const text = await this.hear(start - PAD, end + PAD)
     if (this.aborted) return
-    if (text) this.committed.push(text)
+    if (text) this.committed.push({ at: (start + end) / 2, text })
     this.pending = ""
     this.pendingAt = this.fed
     // Primero se muestra: cerrar un tramo de un dictado largo tarda cerca de un segundo.
@@ -170,24 +192,25 @@ export class Recording {
 
   private async closeChunk(cut: number) {
     // Un tramo que no tuvo pausas (o un silencio enorme) se parte igual, sin dejar audio afuera.
-    let from = this.chunkStart
-    const texts: string[] = []
-    while (from < cut && !this.aborted) {
+    while (this.chunkStart < cut && !this.aborted) {
+      const from = this.chunkStart
       const to = Math.min(cut, from + MAX_CHUNK)
-      texts.push(await this.retry(() => this.opts.engine.transcribe(this.slice(from, to))))
-      from = to
+      const text = await this.retry(() => this.hear(from, to))
+      if (this.aborted) return
+      // Cada tramo queda apenas sale: si el siguiente falla, este no se pierde.
+      const kept = text || this.confirmed(from, to)
+      if (kept) this.chunks.push(kept)
+      this.chunkStart = to
     }
-    if (this.aborted) return
-    this.chunks.push(...texts.filter(Boolean))
-    this.chunkStart = cut
   }
 
   private emit() {
     if (this.stopped) return
-    const key = `${this.committed.join(" ")}\n${this.pending}`
+    const confirmed = this.confirmed()
+    const key = `${confirmed}\n${this.pending}`
     if (key === this.sent) return
     this.sent = key
-    this.opts.onLive(this.committed.join(" "), this.pending)
+    this.opts.onLive(confirmed, this.pending)
   }
 
   /** Un fallo del motor (se cayó) se intenta una vez más: el pedido siguiente lo vuelve a levantar. */
@@ -200,8 +223,8 @@ export class Recording {
   }
 
   /**
-   * El texto crudo definitivo. Con `failed`, el motor no pudo: queda lo que se había visto en vivo (puede
-   * faltarle el final).
+   * El texto crudo definitivo. Con `failed`, el motor no pudo: queda lo que se había transcripto hasta ahí
+   * (puede faltarle el final). Si el motor no devuelve nada donde en vivo había texto, vale el de en vivo.
    */
   async finish(): Promise<{ raw: string; failed: boolean }> {
     this.stopped = true
@@ -209,12 +232,12 @@ export class Recording {
     if (this.length < MIN_AUDIO) return { raw: "", failed: false }
     try {
       // Corto: entero, como se midió.
-      if (this.length <= MAX_CHUNK) return { raw: await this.retry(() => this.opts.engine.transcribe(this.slice(0, this.length))), failed: false }
+      if (this.length <= MAX_CHUNK) return { raw: (await this.retry(() => this.hear(0, this.length))) || this.live(), failed: false }
       await this.rest()
       await this.closeChunk(this.length)
-      return { raw: this.chunks.join(" "), failed: false }
+      return { raw: this.chunks.join(" ") || this.live(), failed: false }
     } catch {
-      return { raw: this.live(), failed: true }
+      return { raw: [...this.chunks, this.confirmed(this.chunkStart), this.pending].filter(Boolean).join(" "), failed: true }
     }
   }
 
