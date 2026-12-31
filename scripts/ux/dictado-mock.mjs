@@ -26,12 +26,15 @@ export const CLEAN = "Quería que revises el formulario de edición."
 
 const status = { state: "ready", downloadBytes: TOTAL, receivedBytes: 0, diskBytes: TOTAL, error: null, clean: true }
 const config = {
-  /** "clean" o el motivo por el que queda sin limpiar. */
+  /** "clean", "empty" (no había nada que escribir) o el motivo por el que queda sin limpiar. */
   final: "clean",
   rawDelayMs: 300,
   finalDelayMs: 1000,
   readyDelayMs: 200,
-  /** "busy" | "not_ready" | "engine" | "too_long" | "drop": falla al empezar (busy, not_ready) o al segundo de audio. */
+  /**
+   * "busy" | "not_ready" fallan al empezar; "too_long" y "drop", al segundo de audio. "engine" falla al
+   * frenar (lo crudo y después el error) y "engine_start", al segundo, sin nada crudo.
+   */
   fail: null,
   /** La descarga: cuánto tarda y con qué motivo falla (a la mitad). */
   downloadMs: 8000,
@@ -150,9 +153,14 @@ function dictate(ws) {
     const raw = heard ? config.raw : ""
     later(config.rawDelayMs, () => {
       send({ type: "raw", text: raw })
+      if (config.fail === "engine") {
+        send({ type: "error", code: "engine", message: "El motor de voz falló: puede faltar el final de lo que dijiste" })
+        return ws.close(1000)
+      }
       later(config.finalDelayMs, () => {
-        const reason = !status.clean ? "off" : config.final === "clean" ? null : config.final
-        send({ type: "final", text: reason || !raw ? raw : config.clean, cleaned: !reason, reason })
+        const empty = config.final === "empty"
+        const reason = !status.clean ? "off" : config.final === "clean" || empty ? null : config.final
+        send({ type: "final", text: reason || !raw ? raw : empty ? "" : config.clean, cleaned: !reason, reason })
         ws.close(1000)
       })
     })
@@ -168,10 +176,10 @@ function dictate(ws) {
         const cut = Math.max(0, n - 3)
         send({ type: "live", committed: words.slice(0, cut).join(" "), pending: words.slice(cut, n).join(" ") })
       }
-      if (!failed && session.bytes >= 32000 && (config.fail === "engine" || config.fail === "too_long" || config.fail === "drop")) {
+      if (!failed && session.bytes >= 32000 && (config.fail === "engine_start" || config.fail === "too_long" || config.fail === "drop")) {
         failed = true
         if (config.fail === "drop") return ws.terminate()
-        if (config.fail === "engine") {
+        if (config.fail === "engine_start") {
           send({ type: "error", code: "engine", message: "Se cayó el reconocedor" })
           return ws.close(1000)
         }

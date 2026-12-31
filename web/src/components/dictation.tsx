@@ -376,8 +376,10 @@ export function useDictationHint(sessionId: string, onDone: () => void): React.R
       {notice.kind === "cleaned" ? (
         <>
           <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
-          <span className="truncate max-[420px]:hidden">{notice.showing === "clean" ? "Limpiado" : "Original"}</span>
-          {action(notice.showing === "clean" ? "Ver original" : "Ver limpio", toggleOriginal)}
+          <span className={cn("truncate", notice.clean && "max-[420px]:hidden")}>
+            {notice.showing === "raw" ? "Original" : notice.clean ? "Limpiado" : "No había palabras"}
+          </span>
+          {action(notice.showing === "clean" ? "Ver original" : notice.clean ? "Ver limpio" : "Sacarlo", toggleOriginal)}
         </>
       ) : notice.kind === "offer" ? (
         <>

@@ -406,6 +406,29 @@ const cases = {
     await t.close()
   },
 
+  async "el motor falla al final, o no había palabras"() {
+    const t = await page({ at: url(WEB) })
+    await mock({ config: { fail: "engine" } })
+    await t.dictate()
+    await until(t, `!!document.querySelector("[data-dictation-notice]")`)
+    const failed = await t.text("[data-dictation-notice]")
+    check("falla el motor al frenar: queda lo crudo y dice por qué", (await t.box()) === RAW && failed?.includes("puede faltar el final"), { failed, box: await t.box() })
+    check("y se puede enviar", !(await t.ev(`document.querySelector('button[aria-label="Enviar"]').disabled`)))
+    await mock({ config: { fail: null, final: "empty" } })
+    await t.write("")
+    await t.dictate()
+    await until(t, `!!document.querySelector('[data-dictation-notice="cleaned"]')`)
+    const empty = await t.text("[data-dictation-notice]")
+    check("sin palabras: saca lo crudo y lo dice (no «Limpiado»)", (await t.box()) === "" && empty?.includes("No había palabras") && !empty.includes("Limpiado"), { empty, box: await t.box() })
+    await t.shot(`${OUT}/13-sin-palabras-light-1440.png`)
+    await t.button("Ver original")
+    check("«Ver original» trae lo que se había escuchado", (await t.box()) === RAW, await t.box())
+    await t.button("Sacarlo")
+    check("y «Sacarlo» lo vuelve a sacar", (await t.box()) === "", await t.box())
+    check("sin errores en la página", (await t.errors()).length === 0, await t.errors())
+    await t.close()
+  },
+
   async "permiso negado, sin micrófono y otros errores"() {
     const t = await page({ at: url(WEB) })
     for (const [name, title] of [["NotAllowedError", "No hay permiso para usar el micrófono"], ["OverconstrainedError", "No encontré ningún micrófono"], ["NotFoundError", "No encontré ningún micrófono"], ["NotReadableError", "No pude abrir el micrófono"]]) {
@@ -418,7 +441,7 @@ const cases = {
       await t.click('button[aria-label="Cerrar el aviso"]')
     }
     await t.ev(`window.__gumError = null; 1`)
-    for (const [fail, expect] of [["busy", "Ya hay un dictado en curso"], ["engine", "Se cayó el reconocedor: quedó lo que llegué a escuchar"], ["drop", "Se cortó la conexión del dictado: quedó lo que llegué a escuchar"], ["too_long", "tope de 10 minutos"]]) {
+    for (const [fail, expect] of [["busy", "Ya hay un dictado en curso"], ["engine_start", "Se cayó el reconocedor: quedó lo que llegué a escuchar"], ["drop", "Se cortó la conexión del dictado: quedó lo que llegué a escuchar"], ["too_long", "tope de 10 minutos"]]) {
       await mock({ config: { fail } })
       await t.write("")
       await t.mic()

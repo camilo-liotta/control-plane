@@ -231,7 +231,8 @@ export const micLevel = () => level
 
 /** Cuánto esperar sin respuesta del server antes de darse por vencido (él tiene sus propios topes). */
 const RAW_TIMEOUT_MS = 30_000
-const FINAL_TIMEOUT_MS = 30_000
+/** El server corta la limpieza a los 60 s: esto es por si no llega ni eso. */
+const FINAL_TIMEOUT_MS = 70_000
 /** Por debajo de esto no hay señal: silenciado llegan ceros. */
 const SILENCE_PEAK = 0.01
 const SILENCE_AFTER_MS = 4000
@@ -368,7 +369,8 @@ function onMessage(r: Run, msg: DictationServerMessage) {
       }
       const value = replace(r.sessionId, s.from, s.to, s.insert)
       showNotice({ kind: "cleaned", sessionId: r.sessionId, raw: placed.text, clean: s.insert, showing: "clean", placed: { ...s.placed, value } })
-      announce("Texto limpio")
+      // Limpio vacío: la limpieza entendió que era ruido o nada que escribir.
+      announce(s.insert ? "Texto limpio" : "No había palabras: saqué el texto")
       break
     }
     case "error": {
@@ -381,9 +383,10 @@ function onMessage(r: Run, msg: DictationServerMessage) {
         break
       }
       if (msg.code === "busy") return fail(r, { title: "Ya hay un dictado en curso", hint: "Puede ser otra pestaña o ventana. Terminalo y probá de nuevo." })
+      // Lo crudo ya está puesto y ahí queda: falta lo limpio, y con "engine" quizá el final de lo dicho.
       if (r.raw !== null) {
         end(r)
-        info(r.sessionId, REASONS.error!)
+        info(r.sessionId, msg.message || REASONS.error!)
         break
       }
       salvage(r, msg.message || "Falló el dictado")
