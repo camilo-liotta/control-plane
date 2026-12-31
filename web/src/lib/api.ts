@@ -30,6 +30,7 @@ import type {
   Draft,
   PlanStep,
   EditorSettings,
+  DictationStatus,
   EngramInstallResult,
   Marketplace,
   Project,
@@ -291,6 +292,12 @@ export const api = {
   send: (id: string, text: string, attachmentIds: string[] = [], clientId?: string) =>
     request<StoredEvent | { held: HeldMessage; note: string }>("POST", `/api/sessions/${id}/messages`, { text, attachmentIds, clientId }),
   settings: () => request<AppSettings>("GET", "/api/settings"),
+  dictationInstall: () => request<DictationStatus>("POST", "/api/dictation/install", {}),
+  dictationCancelInstall: () => request<DictationStatus>("POST", "/api/dictation/install/cancel", {}),
+  dictationUninstall: () => request<DictationStatus>("DELETE", "/api/dictation/install"),
+  dictationSettings: (patch: { clean: boolean }) => request<DictationStatus>("PUT", "/api/dictation/settings", patch),
+  /** Un token de un solo uso para /ws/dictation (vence en un minuto). */
+  dictationStart: (id: string) => request<{ token: string }>("POST", `/api/sessions/${id}/dictation`, {}),
   saveSettings: (patch: Partial<AppSettings>) => request<AppSettings>("PATCH", "/api/settings", patch),
   retryAccountLimit: (id: string) => request<Account>("POST", `/api/accounts/${id}/limit/retry`),
   retrySessionLimit: (id: string) => request<Session>("POST", `/api/sessions/${id}/limit/retry`),

@@ -14,4 +14,4 @@ export const LOGS = path.join(CACHE, "logs")
 export const FAKE_CLAUDE = path.join(CACHE, "claude.mjs")
 // El puerto del server sembrado. La vista previa (ux.mjs preview) usa otro, con sus propios datos.
 export const SERVER_PORT = Number(process.env.CP_UX_PORT ?? 4720)
-export const CDP_PORT = 9340
+export const CDP_PORT = Number(process.env.CP_UX_CDP ?? 9340)

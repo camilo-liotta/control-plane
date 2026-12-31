@@ -17,30 +17,23 @@ import { clipboardImages, formatSize, prepareUpload, shrunkText, VISION_TYPES } 
 import { limitWhen } from "@/lib/limit"
 import { inDesktop } from "@/lib/notify"
 import { useLoginAccount } from "@/components/tools/cli-login"
+import {
+  DictationAnnouncer,
+  DictationProblem,
+  DictationTranscript,
+  MicButton,
+  RecordingButtons,
+  RecordingStatus,
+  useDictationControl,
+  useDictationHint,
+} from "@/components/dictation"
+import { fieldEdited, finishDictation, registerField, useDictation } from "@/lib/dictation"
+import { drafts } from "@/lib/drafts"
 import { useStore } from "@/lib/store"
 import { toneSoft } from "@/lib/status"
 import { useUi } from "@/lib/ui"
 import { cn } from "@/lib/utils"
 
-/** El borrador de cada sesión: sobrevive a cambiar de sesión y a recargar la página. */
-const DRAFT_KEY = (id: string) => `control-plane:draft:${id}`
-const drafts = {
-  get(id: string): string {
-    try {
-      return localStorage.getItem(DRAFT_KEY(id)) ?? ""
-    } catch {
-      return ""
-    }
-  },
-  set(id: string, value: string) {
-    try {
-      if (value) localStorage.setItem(DRAFT_KEY(id), value)
-      else localStorage.removeItem(DRAFT_KEY(id))
-    } catch {
-      // sin localStorage: el borrador vive mientras la pestaña esté abierta
-    }
-  },
-}
 const commandCache = new Map<string, { at: number; list: SlashCommand[] }>()
 
 interface Pending {
@@ -115,8 +108,24 @@ export function Composer({ session, dropTarget }: { session: Session; dropTarget
   // Desde otro dispositivo no se adjuntan archivos (subirlos no se abre): ni botón, ni pegar, ni arrastrar.
   const canAttach = canAttachFiles(useAccess((s) => s.caps))
 
+  const focusBox = () => ref.current?.focus()
+  const dictation = useDictationControl(session.id)
+  // Mientras dictás (o se limpia) no sale nada: que no se envíe un texto que no viste.
+  const dictating = dictation.active !== null
+  const recording = dictation.active !== null && dictation.active.phase !== "cleaning"
+  const dictationHint = useDictationHint(session.id, focusBox)
+  // En el teléfono, lo del dictado necesita la fila: se esconde lo accesorio.
+  const narrowHide = (recording || dictationHint !== null) && "max-sm:hidden"
+  const pressRef = useRef(() => {})
+  pressRef.current = () => {
+    dictation.press()
+    // Con el foco en el cuadro, Enter es "Listo".
+    if (dictation.visible && dictation.status?.state === "ready") focusBox()
+  }
+  useEffect(() => registerField(session.id, { el: () => ref.current, press: () => pressRef.current() }), [session.id])
+
   const query = /^\/([^\s]*)$/.exec(text)?.[1]
-  const menuOpen = query !== undefined && dismissed !== text
+  const menuOpen = query !== undefined && dismissed !== text && !recording
   const commands = useCommands(session.id, query !== undefined)
   const matches = useMemo(() => (query !== undefined ? rank(commands, query) : []), [commands, query])
 
@@ -136,6 +145,7 @@ export function Composer({ session, dropTarget }: { session: Session; dropTarget
   const update = (value: string) => {
     setText(value)
     drafts.set(session.id, value)
+    fieldEdited(session.id, value)
   }
 
   const upload = (key: string, file: File) => {
@@ -227,10 +237,10 @@ export function Composer({ session, dropTarget }: { session: Session; dropTarget
   const failed = pending.filter((p) => p.status === "error").length
   const ready = pending.filter((p) => p.status === "ready" && p.id)
   // Un adjunto que no se pudo subir no se descarta en silencio: hay que reintentarlo o quitarlo.
-  const canSend = (text.trim().length > 0 || ready.length > 0) && !uploading && !failed && !sending && !(session.external && stopped)
+  const canSend = (text.trim().length > 0 || ready.length > 0) && !uploading && !failed && !sending && !dictating && !(session.external && stopped)
 
   const send = async () => {
-    if (!canSend) return
+    if (!canSend || useDictation.getState().active?.sessionId === session.id) return
     // /compact solo abre el panel para elegir qué queda; con instrucciones, va directo a Claude Code.
     if (text.trim() === "/compact" && !pending.length) {
       update("")
@@ -313,7 +323,9 @@ export function Composer({ session, dropTarget }: { session: Session; dropTarget
     }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault()
-      void send()
+      // Grabando, Enter es "Listo"; mientras abre el micrófono, se transcribe o se limpia, espera.
+      if (!dictating) void send()
+      else if (dictation.active?.phase === "recording") finishDictation()
     }
   }
 
@@ -338,6 +350,8 @@ export function Composer({ session, dropTarget }: { session: Session; dropTarget
   return (
     <div className="bg-background px-4 pt-2 pb-4">
       <div className="relative mx-auto max-w-3xl">
+        <DictationAnnouncer />
+        {dictation.active && recording && <DictationTranscript active={dictation.active} />}
         {session.external && stopped && (
           <div role="note" className={cn("mb-2 flex items-start gap-2 rounded-xl px-3 py-2 text-xs leading-snug", toneSoft.pending, "text-foreground")}>
             <TerminalSquare className="mt-0.5 size-3.5 shrink-0 text-status-pending" />
@@ -378,6 +392,11 @@ export function Composer({ session, dropTarget }: { session: Session; dropTarget
             ))}
           </ul>
         )}
+        <DictationProblem
+          sessionId={session.id}
+          onRetry={() => pressRef.current()}
+          onClose={focusBox}
+        />
         {menuOpen && matches.length > 0 && (
           <div className="absolute inset-x-0 bottom-full z-20 mb-2 overflow-hidden rounded-xl bg-popover shadow-overlay">
             <div className="border-b px-3 py-1.5 text-2xs text-muted-foreground">
@@ -510,7 +529,7 @@ export function Composer({ session, dropTarget }: { session: Session; dropTarget
                 <Button
                   size="icon-sm"
                   variant="ghost"
-                  className="text-muted-foreground"
+                  className={cn("text-muted-foreground", narrowHide)}
                   onClick={() => fileInput.current?.click()}
                   aria-label="Adjuntar archivos"
                   title="Adjuntar archivos o imágenes (también podés pegarlos o arrastrarlos)"
@@ -519,26 +538,39 @@ export function Composer({ session, dropTarget }: { session: Session; dropTarget
                 </Button>
               </>
             )}
-            <span className={cn("min-w-0 truncate text-xs", failed ? "text-status-error" : "text-muted-foreground")} title={hint ?? undefined}>
-              {hint ?? (
-                <>
-                  <Kbd>Enter</Kbd> envía · <Kbd>Shift</Kbd>+<Kbd>Enter</Kbd> salto de línea
-                </>
-              )}
-            </span>
-            {session.queuedMessages > 0 && (
-              <span className="shrink-0 text-2xs font-medium text-status-pending">{session.queuedMessages} en cola</span>
+            {dictation.active && recording ? (
+              <RecordingStatus active={dictation.active} />
+            ) : dictationHint ? (
+              <span className="min-w-0 flex-1 text-xs text-muted-foreground">{dictationHint}</span>
+            ) : (
+              <span className={cn("min-w-0 truncate text-xs", failed ? "text-status-error" : "text-muted-foreground")} title={hint ?? undefined}>
+                {hint ?? (
+                  <>
+                    <Kbd>Enter</Kbd> envía · <Kbd>Shift</Kbd>+<Kbd>Enter</Kbd> salto de línea
+                  </>
+                )}
+              </span>
             )}
-            <div className="ml-auto flex items-center gap-1.5">
+            {session.queuedMessages > 0 && !recording && (
+              <span className={cn("shrink-0 text-2xs font-medium text-status-pending", narrowHide)}>{session.queuedMessages} en cola</span>
+            )}
+            <div className="ml-auto flex shrink-0 items-center gap-1.5">
               {busy && (
-                <Button size="sm" variant="outline" onClick={interrupt} disabled={stopping}>
+                <Button size="sm" variant="outline" onClick={interrupt} disabled={stopping} aria-label="Interrumpir" title="Interrumpir el turno">
                   {stopping ? <Spinner /> : <Square className="fill-current" />}
-                  Interrumpir
+                  <span className={cn(narrowHide)}>Interrumpir</span>
                 </Button>
               )}
-              <Button size="icon-sm" onClick={send} disabled={!canSend} aria-label="Enviar">
-                {sending ? <Spinner /> : <ArrowUp />}
-              </Button>
+              {dictation.active && recording ? (
+                <RecordingButtons active={dictation.active} onDone={focusBox} />
+              ) : (
+                <>
+                  <MicButton control={dictation} onClosed={focusBox} />
+                  <Button size="icon-sm" onClick={send} disabled={!canSend} aria-label="Enviar">
+                    {sending ? <Spinner /> : <ArrowUp />}
+                  </Button>
+                </>
+              )}
             </div>
           </div>
         </div>

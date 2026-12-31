@@ -1,4 +1,5 @@
 import { useMemo } from "react"
+import { toast } from "sonner"
 import { create } from "zustand"
 
 import type {
@@ -6,6 +7,7 @@ import type {
   AppSettings,
   AppView,
   CompactionState,
+  DictationStatus,
   Draft,
   LoginRequest,
   SecretRequest,
@@ -64,6 +66,8 @@ interface State {
   meta: Meta | null
   /** Ajustes del dashboard (de toda la instalación). */
   settings: AppSettings
+  /** El dictado por voz de esta máquina (null hasta que llega el snapshot). */
+  dictation: DictationStatus | null
   /** Sesión que estás mirando (no suma no leídos). */
   focused: string | null
   /** El último proyecto borrado (para sacarte de sus pantallas si estabas ahí). */
@@ -113,6 +117,7 @@ export const useStore = create<State>((set, get) => ({
   desktopConnected: false,
   meta: null,
   settings: { resumeOnRenewal: true },
+  dictation: null,
   focused: null,
   removedProject: null,
 
@@ -141,6 +146,8 @@ export const useStore = create<State>((set, get) => ({
           turns: Object.fromEntries((snapshot.turns ?? []).map((t) => [t.sessionId, t.turn])),
           meta: snapshot.meta,
           settings: snapshot.settings ?? { resumeOnRenewal: true },
+          // Un server sin dictado no lo manda: no hay micrófono.
+          dictation: snapshot.dictation ?? null,
           partials: {},
         })
         // Tras una reconexión, rellenamos lo que nos perdimos de las sesiones abiertas.
@@ -275,6 +282,13 @@ export const useStore = create<State>((set, get) => ({
       case "settings":
         set({ settings: msg.settings })
         break
+      case "dictation": {
+        // La descarga sigue aunque estés en otra página: cuando termina, se avisa donde estés.
+        if (get().dictation?.state === "downloading" && msg.status.state === "ready")
+          toast.success("El reconocedor de voz ya está", { id: "dictation-ready", description: "Tocá el micrófono para dictar." })
+        set({ dictation: msg.status })
+        break
+      }
       case "account_removed":
         set((s) => {
           const accounts = { ...s.accounts }

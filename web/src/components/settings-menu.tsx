@@ -3,9 +3,13 @@ import { useEffect, useState } from "react"
 import { toast } from "sonner"
 import { useLocation } from "wouter"
 
+import { megabytes } from "@shared/dictation-text"
 import type { EditorKind } from "@shared/types"
 
+import { cancelInstall, DownloadProgress, installDictation } from "@/components/dictation"
+
 import { Button } from "@/components/ui/button"
+import { ConfirmAction } from "@/components/ui/confirm-action"
 import { Input } from "@/components/ui/input"
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
@@ -35,6 +39,10 @@ export function SettingsMenu() {
   }
 
   const desktop = useDesktopAppearance()
+  const dictation = useStore((s) => s.dictation)
+  const [removing, setRemoving] = useState(false)
+  const setClean = (clean: boolean) =>
+    api.dictationSettings({ clean }).catch((err) => toast.error("No se pudo guardar el ajuste", { description: err instanceof Error ? err.message : String(err) }))
   const resume = useStore((s) => s.settings.resumeOnRenewal)
   const setResume = (v: boolean) =>
     api.saveSettings({ resumeOnRenewal: v }).then(
@@ -52,6 +60,18 @@ export function SettingsMenu() {
   }
 
   return (
+    <>
+    {dictation && (
+      <ConfirmAction
+        open={removing}
+        onOpenChange={setRemoving}
+        title="¿Borrar el reconocedor de voz?"
+        description={<p>Libera {megabytes(dictation.diskBytes)}. Para volver a dictar hay que bajarlo de nuevo.</p>}
+        confirmLabel="Borrarlo"
+        failMessage="No se pudo borrar el reconocedor"
+        onConfirm={() => api.dictationUninstall()}
+      />
+    )}
     <Popover open={open} onOpenChange={setOpen}>
       <Tooltip>
         <TooltipTrigger asChild>
@@ -63,7 +83,7 @@ export function SettingsMenu() {
         </TooltipTrigger>
         <TooltipContent>Ajustes</TooltipContent>
       </Tooltip>
-      <PopoverContent side="top" align="start" className="w-96 max-w-[calc(100vw-1.5rem)] gap-3 p-3.5">
+      <PopoverContent side="top" align="start" className="max-h-(--radix-popover-content-available-height) w-96 max-w-[calc(100vw-1.5rem)] gap-3 overflow-y-auto p-3.5">
         <div className="border-b pb-3">
           <p className="eyebrow">Ajustes del dashboard</p>
           <p className="mt-1 text-xs leading-snug text-muted-foreground">Valen para todos los proyectos y se guardan en esta máquina.</p>
@@ -130,6 +150,55 @@ export function SettingsMenu() {
             <Switch checked={resume} onCheckedChange={(v) => void setResume(v)} aria-label="Retomar las sesiones cuando se renueva el uso" />
           </label>
         </div>
+        {dictation && dictation.state !== "unsupported" && (
+          <section aria-label="Dictado" className="space-y-2 border-t pt-3">
+            <p className="eyebrow">Dictado</p>
+            <label className="flex items-center justify-between gap-3 text-sm">
+              <span>
+                Limpiar lo dictado con Claude
+                <span className="block text-2xs text-muted-foreground">Saca muletillas, repeticiones y correcciones. Gasta un poco del uso de tu plan</span>
+              </span>
+              <Switch checked={dictation.clean} onCheckedChange={(v) => void setClean(v)} aria-label="Limpiar lo dictado con Claude" />
+            </label>
+            {dictation.state === "ready" ? (
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-xs text-muted-foreground">El reconocedor de voz ocupa {megabytes(dictation.diskBytes)}</span>
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  onClick={() => {
+                    setOpen(false)
+                    setRemoving(true)
+                  }}
+                >
+                  Borrarlo
+                </Button>
+              </div>
+            ) : dictation.state === "downloading" ? (
+              <div className="space-y-1">
+                <DownloadProgress status={dictation} />
+                <div className="flex justify-end">
+                  <Button size="xs" variant="ghost" onClick={() => void cancelInstall()}>
+                    Cancelar la descarga
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-3">
+                <span className={dictation.state === "failed" ? "min-w-0 text-xs break-words text-status-error" : "text-xs text-muted-foreground"}>
+                  {dictation.state === "failed"
+                    ? `No se pudo bajar: ${dictation.error ?? "no se sabe por qué"}`
+                    : dictation.receivedBytes > 0
+                      ? `La descarga quedó en ${megabytes(dictation.receivedBytes)} de ${megabytes(dictation.downloadBytes)}`
+                      : `El reconocedor de voz no está bajado (${megabytes(dictation.downloadBytes)})`}
+                </span>
+                <Button size="xs" variant="secondary" onClick={() => void installDictation()}>
+                  {dictation.state === "failed" ? "Reintentar" : dictation.receivedBytes > 0 ? "Seguir" : "Bajar"}
+                </Button>
+              </div>
+            )}
+          </section>
+        )}
         {desktop.canSetTranslucency && (
           <div className="space-y-2 border-t pt-3">
             <label className="flex items-center justify-between gap-3 text-sm">
@@ -200,5 +269,6 @@ export function SettingsMenu() {
         </div>
       </PopoverContent>
     </Popover>
+    </>
   )
 }
