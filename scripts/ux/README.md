@@ -124,6 +124,17 @@ node scripts/ux/e2e-background.mjs
 
 Deja en WEB un comando que corre, una escucha, un build que terminó y una migración que falló (el Claude falso: `BG shell|monitor <descripción>|<comando>`, `BGLINE`, `BGLOT`, `BGEND`), y recorre el panel, la salida en vivo (seguir el final, scrollear, "Ir al final"), las dos ventanas flotantes juntas (con el `.env`), el resumen del proyecto, la barra lateral y, al final, cortar. 1440, 900 y 380 px, claro y oscuro. Capturas en `~/.cache/cp-ux/background`. Escribe un `.env` de mentira en el repo sembrado de WEB. Si corrés `e2e-background` dos veces sobre el mismo sembrado, la segunda ya encuentra la escucha cortada: volvé a sembrar con `server --reset`.
 
+## Dictado (prueba de punta a punta)
+
+```bash
+env -u NODE_ENV npm run build -w web
+export CP_UX_HOME=~/.cache/cp-ux/dictado-ui/bench CP_UX_PORT=4742 CP_UX_CDP=9345
+node scripts/ux/ux.mjs server --reset && node scripts/ux/ux.mjs seed
+node scripts/ux/e2e-dictado.mjs            # levanta y apaga su mock (:4741) y su navegador; con un texto, solo esos casos
+```
+
+Nunca abre el micrófono de la máquina: el navegador usa uno de mentira con un WAV que genera la prueba (un tono con forma de habla, y ceros para "silenciado"). `dictado-mock.mjs` se pone delante del server sembrado y contesta las rutas y el WebSocket del dictado, con estados, demoras y fallas que se cambian en `POST /__mock`. Recorre la primera vez (bajar, cancelar, fallar), dictar en vacío, con texto y con selección, editar mientras limpia, cada motivo de "sin limpiar", Esc, Enter, el atajo (toque y mantenido), cambiar de sesión, los errores del micrófono, Ajustes y 1440, 900 y 380 px en claro y oscuro. Capturas en `~/.cache/cp-ux/dictado-ui/shots`.
+
 ## Referencias `cp:` (prueba de punta a punta)
 
 ```bash
