@@ -14,6 +14,33 @@ Contale el objetivo. Ella arma los prompts, vos los aprobás y los workers traba
 
 </div>
 
+<table>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/media/propuesta.png" alt="Propuesta de la orquestadora con los botones Enviar, Editar y Descartar">
+<h3>Nada sale sin tu OK</h3>
+<p>Cada prompt llega como una propuesta: la enviás, la editás o la descartás. Solo salen solas si activás el modo AFK.</p>
+</td>
+<td width="50%" valign="top">
+<img src="docs/media/subagentes.png" alt="Tres subagentes trabajando dentro de una sesión">
+<h3>Mirá qué hace cada uno</h3>
+<p>Los subagentes de cada sesión, en vivo: en qué andan y cuánto llevan gastado.</p>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<img src="docs/media/equipo.png" alt="Ajustes del equipo de la orquestadora y sus especialistas">
+<h3>Un equipo que revisa el código</h3>
+<p>Sumá judges, red team y especialistas por área. Lo elegís en cada proyecto.</p>
+</td>
+<td width="50%" valign="top">
+<img src="docs/media/resultados.png" alt="Tablero con la orquestadora revisando un resultado">
+<h3>Los resultados vuelven solos</h3>
+<p>Cuando un worker termina, la orquestadora lo revisa y propone cómo seguir.</p>
+</td>
+</tr>
+</table>
+
 ## Qué es
 
 Dashboard local para trabajar con varias sesiones de Claude Code en paralelo sobre un mismo repo, con una sesión **orquestadora** que tiene el panorama general y arma los prompts, y sesiones **worker** que trabajan solas y reportan al terminar.
