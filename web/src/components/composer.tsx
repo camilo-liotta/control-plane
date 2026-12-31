@@ -27,7 +27,7 @@ import {
   useDictationControl,
   useDictationHint,
 } from "@/components/dictation"
-import { fieldEdited, finishDictation, registerField, useDictation } from "@/lib/dictation"
+import { dismissNotice, fieldEdited, finishDictation, registerField, useDictation } from "@/lib/dictation"
 import { drafts } from "@/lib/drafts"
 import { useStore } from "@/lib/store"
 import { toneSoft } from "@/lib/status"
@@ -122,7 +122,11 @@ export function Composer({ session, dropTarget }: { session: Session; dropTarget
     // Con el foco en el cuadro, Enter es "Listo".
     if (dictation.visible && dictation.status?.state === "ready") focusBox()
   }
-  useEffect(() => registerField(session.id, { el: () => ref.current, press: () => pressRef.current() }), [session.id])
+  useEffect(() => {
+    // El elemento, no el ref: al desmontar, React ya lo soltó y hay que guardar dónde estaba el cursor.
+    const el = ref.current
+    return registerField(session.id, { el: () => el, press: () => pressRef.current() })
+  }, [session.id])
 
   const query = /^\/([^\s]*)$/.exec(text)?.[1]
   const menuOpen = query !== undefined && dismissed !== text && !recording
@@ -247,6 +251,8 @@ export function Composer({ session, dropTarget }: { session: Session; dropTarget
       useUi.getState().set({ compactFor: session.id })
       return
     }
+    // Lo que se ofrecía del dictado ya no tiene sobre qué aplicarse.
+    dismissNotice()
     const message = text.trim()
     const attached = pending
     // La caja se limpia al mandar, no cuando vuelve la respuesta: si la sesión tarda en reanudarse,

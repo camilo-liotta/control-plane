@@ -7,7 +7,7 @@ import { EscCounter, keysFor, matchShortcut, OTHER_SHORTCUTS, SHORTCUTS } from "
 
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog"
 import { Kbd, KbdGroup } from "@/components/ui/kbd"
-import { cancelDictation, dictationKeyDown, useDictation } from "@/lib/dictation"
+import { cancelDictation, dictationEnter, dictationKeyDown, useDictation } from "@/lib/dictation"
 import { isEditable, inTerminal } from "@/lib/edit-keys"
 import { isMac } from "@/lib/nav"
 import { closeFloatingUnpinned, isFloatingOpen, openTaskCount, useFloatingTasks } from "@/lib/floating-tasks"
@@ -39,6 +39,8 @@ export function GlobalShortcuts() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const ctx = { mac: isMac, editable: isEditable(e.target), terminal: inTerminal(e.target) }
+      const current = routeIds(here.current.location).sessionId
+      if (current && dictationEnter(current, e)) return
       const id = matchShortcut(e, ctx)
       if (id !== "interrupt") esc.current.reset()
       if (!id) return

@@ -205,6 +205,10 @@ interface Run {
   dead: boolean
   ctx: AudioContext | null
   stream: MediaStream | null
+  /** El micrófono llegó a abrirse: lo que falle después es de la conexión, no de él. */
+  opened: boolean
+  /** La última vez que llegó algo distinto de cero (silenciado llegan ceros). */
+  signalAt: number
   node: AudioWorkletNode | null
   flushed: (() => void) | null
   ws: WebSocket | null
@@ -433,6 +437,8 @@ async function openMic(r: Run) {
     return
   }
   r.stream = stream
+  r.opened = true
+  r.signalAt = Date.now()
   let source: MediaStreamAudioSourceNode
   try {
     source = r.ctx!.createMediaStreamSource(stream)
@@ -450,6 +456,7 @@ async function openMic(r: Run) {
   node.port.onmessage = ({ data }) => {
     if (data.type === "flushed") return r.flushed?.()
     r.peak = Math.max(r.peak, data.peak)
+    if (data.peak > 0) r.signalAt = Date.now()
     level = Math.max(data.peak, level * 0.7)
     if (r.ready && r.ws?.readyState === WebSocket.OPEN) r.ws.send(data.pcm)
     else r.queue.push(data.pcm)
@@ -465,7 +472,9 @@ async function openMic(r: Run) {
   const track = stream.getAudioTracks()[0]
   if (track) track.onended = () => finishDictation()
   r.silence = setInterval(() => {
-    const silent = Date.now() - startedAt >= SILENCE_AFTER_MS && r.peak < SILENCE_PEAK
+    // Desde el principio sin nada que se oiga, o ceros desde hace rato (lo silenciaron en el medio).
+    const now = Date.now()
+    const silent = (now - startedAt >= SILENCE_AFTER_MS && r.peak < SILENCE_PEAK) || now - Math.max(r.signalAt, startedAt) >= SILENCE_AFTER_MS
     if (silent !== useDictation.getState().active?.silent) {
       patch({ silent })
       if (silent) announce("No te estoy escuchando: fijate si el micrófono está silenciado")
@@ -482,6 +491,8 @@ export function startDictation(sessionId: string) {
     dead: false,
     ctx: null,
     stream: null,
+    opened: false,
+    signalAt: 0,
     node: null,
     flushed: null,
     ws: null,
@@ -501,8 +512,7 @@ export function startDictation(sessionId: string) {
   // El contexto se crea en el mismo gesto que lo pide (si no, algunos navegadores lo dejan suspendido).
   r.ctx = newContext()
   openMic(r).catch((err: unknown) => {
-    // Con el micrófono ya abierto, lo que falló es la conexión.
-    if (r.stream) salvage(r, err instanceof Error ? err.message : "No se pudo empezar el dictado")
+    if (r.opened) salvage(r, err instanceof Error ? err.message : "No se pudo empezar el dictado")
     else fail(r, micProblem(err))
   })
 }
@@ -528,6 +538,16 @@ export function finishDictation() {
     if (r.ready) send(r, { type: "stop" })
     else r.wantStop = true
   })
+}
+
+/** Enter con el foco fuera de un control (el cuadro lo maneja solo): también es "Listo". */
+export function dictationEnter(sessionId: string, e: KeyboardEvent): boolean {
+  const active = useDictation.getState().active
+  if (e.key !== "Enter" || e.shiftKey || e.ctrlKey || e.altKey || e.metaKey || e.defaultPrevented) return false
+  if (active?.sessionId !== sessionId || active.phase !== "recording" || e.target !== document.body) return false
+  e.preventDefault()
+  finishDictation()
+  return true
 }
 
 /** Escape o "Cancelar": no queda nada. Mientras limpia, queda lo crudo. Dice si había algo que cancelar. */
