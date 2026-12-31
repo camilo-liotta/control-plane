@@ -186,9 +186,15 @@ jobs:
       - run: npm ci
       - name: Build (.deb y .AppImage)
         # linuxdeploy es un AppImage y el runner no tiene FUSE: que se extraiga y corra.
+        # bundleMediaFramework: el AppImage lleva sus plugins de GStreamer (solo los de audio), porque
+        # su GStreamer de 22.04 no carga los de un sistema más nuevo y ahí no habría micrófono.
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
-        run: npm run tauri -w desktop -- build --bundles deb,appimage
+          GSTREAMER_PLUGINS_DIR: ${{ runner.temp }}/gst-plugins
+        run: |
+          desktop/scripts/appimage-gst-plugins.sh "$GSTREAMER_PLUGINS_DIR"
+          npm run tauri -w desktop -- build --bundles deb,appimage \
+            --config '{"bundle":{"linux":{"appimage":{"bundleMediaFramework":true}}}}'
       - name: Juntar los archivos
         env:
           VERSION: ${{ needs.test.outputs.version }}

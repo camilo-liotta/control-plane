@@ -13,6 +13,7 @@ pub mod launcher;
 pub mod login_env;
 #[cfg(target_os = "macos")]
 mod macos;
+pub mod media;
 pub mod node;
 pub mod notify;
 pub mod policy;

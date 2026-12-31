@@ -115,14 +115,18 @@ pub enum Nav {
     Block,
 }
 
-pub fn classify(url: &Url, port: u16) -> Nav {
-    let dashboard = port != 0
+/// Exactamente el dashboard de esta corrida: `http://127.0.0.1:<puerto>`, sin usuario.
+pub fn is_dashboard(url: &Url, port: u16) -> bool {
+    port != 0
         && url.scheme() == "http"
         && url.host_str() == Some("127.0.0.1")
         && url.port() == Some(port)
         && url.username().is_empty()
-        && url.password().is_none();
-    if dashboard || is_local_app(url) || url.as_str() == "about:blank" {
+        && url.password().is_none()
+}
+
+pub fn classify(url: &Url, port: u16) -> Nav {
+    if is_dashboard(url, port) || is_local_app(url) || url.as_str() == "about:blank" {
         return Nav::Allow;
     }
     match url.scheme() {
@@ -180,7 +184,9 @@ pub fn create_main<R: Runtime>(
     };
     let page_load_ap = ap.clone();
     let page_load_handle = app.clone();
-    builder
+    #[cfg(target_os = "linux")]
+    let media_port = port.clone();
+    let window = builder
         .title("control-plane")
         .inner_size(1280.0, 820.0)
         .min_inner_size(720.0, 480.0)
@@ -234,7 +240,10 @@ pub fn create_main<R: Runtime>(
             }
             NewWindowResponse::Deny
         })
-        .build()
+        .build()?;
+    #[cfg(target_os = "linux")]
+    crate::media::install(&window, media_port)?;
+    Ok(window)
 }
 
 /// Lleva la ventana a una pantalla local.
