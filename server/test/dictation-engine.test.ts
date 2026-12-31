@@ -251,7 +251,9 @@ describe("dictado: descarga", () => {
     const { dictation } = setup()
     trouble = "hang"
     dictation.install()
-    await until(() => dictation.status().receivedBytes >= 100_000, "algo bajado")
+    // El progreso cuenta lo recibido, que puede no estar todavía en el disco: lo que queda al cancelar es lo escrito.
+    const part = path.join(`${dictation.dir}.partial`, `${MODEL_PATHS.encoder}.part`)
+    await until(() => fs.existsSync(part) && fs.statSync(part).size >= 100_000, "algo escrito")
     const s = await dictation.cancelInstall()
     assert.equal(s.state, "missing")
     assert.equal(s.error, null)
